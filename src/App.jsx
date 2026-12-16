@@ -40,7 +40,8 @@ import {
   Plus, 
   LogOut,
   Check,
-  X
+  X,
+  ShieldCheck
 } from 'lucide-react';
 
 // ============================================================================
@@ -72,6 +73,60 @@ const db = app ? getFirestore(app) : null;
 const appId = typeof __app_id !== 'undefined' ? __app_id : 'wachemo-cafeteria-prod';
 
 // ============================================================================
+// CRYPTOGRAPHIC SHA-256 HASHING & INPUT SANITIZATION HELPERS
+// ============================================================================
+const PIN_PEPPER = 'WCU-CAFE-SEC-SALT-2026-V2';
+
+async function hashAdminPin(rawPin) {
+  const input = `${PIN_PEPPER}:${String(rawPin || '').trim()}`;
+  if (window.crypto && window.crypto.subtle) {
+    const encoder = new TextEncoder();
+    const data = encoder.encode(input);
+    const hashBuffer = await window.crypto.subtle.digest('SHA-256', data);
+    const hashArray = Array.from(new Uint8Array(hashBuffer));
+    return hashArray.map((b) => b.toString(16).padStart(2, '0')).join('');
+  }
+  // Deterministic fallback if SubtleCrypto is unavailable on non-HTTPS localhost
+  let hash = 0;
+  for (let i = 0; i < input.length; i++) {
+    hash = (hash << 5) - hash + input.charCodeAt(i);
+    hash |= 0;
+  }
+  return `fb_${Math.abs(hash).toString(16)}`;
+}
+
+// Prevent CSV formula injection (=, +, -, @) and strip control/script chars
+function sanitizeText(val, maxLen = 80) {
+  if (val === null || val === undefined) return '';
+  let str = String(val).replace(/[\u0000-\u001F\u007F<>]/g, '').trim();
+  if (/^[=+\-@]/.test(str)) {
+    str = str.replace(/^[=+\-@]+/, '').trim();
+  }
+  return str.slice(0, maxLen);
+}
+
+// Strict Student ID sanitization (alphanumeric, hyphen, underscore only)
+function sanitizeStudentId(val) {
+  return String(val || '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, '')
+    .slice(0, 24);
+}
+
+// Validate photo URLs so arbitrary javascript: or malicious domains cannot execute
+function sanitizePhotoUrl(url, fallbackName) {
+  const trimmed = String(url || '').trim();
+  if (!trimmed) return getAvatarFallback(fallbackName);
+  if (trimmed.startsWith('data:image/jpeg;base64,') || trimmed.startsWith('data:image/png;base64,')) {
+    return trimmed;
+  }
+  if (/^https:\/\/[a-zA-Z0-9.-]+/.test(trimmed)) {
+    return trimmed;
+  }
+  return getAvatarFallback(fallbackName);
+}
+
+// ============================================================================
 // DYNAMIC SCRIPT LOADER (JSQR, QRCODE, XLSX)
 // ============================================================================
 const loadedScripts = new Set();
@@ -87,6 +142,7 @@ function loadScript(src) {
     const script = document.createElement('script');
     script.src = src;
     script.async = true;
+    script.crossOrigin = 'anonymous';
     script.onload = () => {
       loadedScripts.add(src);
       resolve();
@@ -112,8 +168,8 @@ function playTone(type, muted) {
 
     if (type === 'success') {
       osc.type = 'sine';
-      osc.frequency.setValueAtTime(587.33, ctx.currentTime); // D5
-      osc.frequency.setValueAtTime(880, ctx.currentTime + 0.12); // A5
+      osc.frequency.setValueAtTime(587.33, ctx.currentTime);
+      osc.frequency.setValueAtTime(880, ctx.currentTime + 0.12);
       gain.gain.setValueAtTime(0.25, ctx.currentTime);
       gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.45);
       osc.start();
@@ -137,6 +193,18 @@ function playTone(type, muted) {
 // ============================================================================
 async function analyzeStudentComplianceWithGemini(base64Jpeg, student = {}) {
   const apiKey = import.meta.env.VITE_GEMINI_API_KEY || "";
+  if (!apiKey) {
+    return {
+      passed: true,
+      detectedGender: student.gender || 'Unknown',
+      identityMismatchDetected: false,
+      religiousAttireDetected: false,
+      shortSkirtDetected: false,
+      longHairMenDetected: false,
+      violationReason: "AI check skipped (API key not configured)"
+    };
+  }
+
   const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${apiKey}`;
 
   const systemPrompt = `You are an automated university cafeteria entrance compliance and identity inspector.
@@ -152,7 +220,7 @@ Respond strictly in valid JSON.`;
 
   const parts = [
     {
-      text: `Inspect this student at the cafeteria entrance. Registered student: ${student.fullName || 'Unknown'} (Gender: ${student.gender || 'Unknown'}). Check for: (1) identity mismatch against reference portrait if attached, (2) religious attire, (3) short skirt for women, (4) men's hair exceeding 3cm.`
+      text: `Inspect this student at the cafeteria entrance. Registered student: ${sanitizeText(student.fullName || 'Unknown')} (Gender: ${sanitizeText(student.gender || 'Unknown')}). Check for: (1) identity mismatch against reference portrait if attached, (2) religious attire, (3) short skirt for women, (4) men's hair exceeding 3cm.`
     },
     {
       inlineData: {
@@ -216,7 +284,7 @@ Respond strictly in valid JSON.`;
   };
 
   let delay = 1000;
-  for (let attempt = 0; attempt < 4; attempt++) {
+  for (let attempt = 0; attempt < 3; attempt++) {
     try {
       const response = await fetch(apiUrl, {
         method: 'POST',
@@ -230,7 +298,7 @@ Respond strictly in valid JSON.`;
         return JSON.parse(rawText);
       }
     } catch (err) {
-      if (attempt === 3) {
+      if (attempt === 2) {
         return {
           passed: true,
           detectedGender: student.gender || 'Unknown',
@@ -354,19 +422,28 @@ const QRCodeCanvas = ({ value, size = 80 }) => {
 // MAIN APPLICATION COMPONENT
 // ============================================================================
 export default function App() {
-  // Authentication & Navigation State
+  // Authentication & Security State
   const [user, setUser] = useState(null);
   const [activeRoute, setActiveRoute] = useState('scanner'); // 'scanner' | 'admin'
   const [adminUnlocked, setAdminUnlocked] = useState(false);
   const [adminPassInput, setAdminPassInput] = useState('');
   const [adminAuthError, setAdminAuthError] = useState('');
 
+  // Anti-Brute-Force Lockout & Auto-Session Timeout
+  const [failedPinAttempts, setFailedPinAttempts] = useState(0);
+  const [lockoutUntil, setLockoutUntil] = useState(0);
+  const [lockoutSecondsLeft, setLockoutSecondsLeft] = useState(0);
+  const lastAdminActivityRef = useRef(Date.now());
+
   // Firestore Live State
   const [students, setStudents] = useState([]);
   const [checkIns, setCheckIns] = useState([]);
   const [violations, setViolations] = useState([]);
   const [mealWindows, setMealWindows] = useState(DEFAULT_MEAL_WINDOWS);
-  const [overrideActiveWindow, setOverrideActiveWindow] = useState('auto'); // 'auto' | 'breakfast' | 'lunch' | 'dinner'
+  const [overrideActiveWindow, setOverrideActiveWindow] = useState('auto');
+  const [storedPinHash, setStoredPinHash] = useState('');
+  const [newPinInput, setNewPinInput] = useState('');
+  const [confirmPinInput, setConfirmPinInput] = useState('');
   const [dbReady, setDbReady] = useState(false);
 
   // Scanner Gate State
@@ -379,7 +456,7 @@ export default function App() {
   const [liveAiPreviewMode, setLiveAiPreviewMode] = useState(true);
 
   // Admin Dashboard State
-  const [adminTab, setAdminTab] = useState('overview'); // 'overview' | 'students' | 'cards' | 'violations' | 'settings'
+  const [adminTab, setAdminTab] = useState('overview');
   const [searchQuery, setSearchQuery] = useState('');
   const [newStudent, setNewStudent] = useState({ id: '', fullName: '', department: '', gender: 'Male', year: '1st', photoUrl: '' });
   const [uploadStatus, setUploadStatus] = useState(null);
@@ -398,6 +475,50 @@ export default function App() {
     setToastMsg({ msg, type });
     setTimeout(() => setToastMsg(null), 3500);
   };
+
+  // --------------------------------------------------------------------------
+  // 0. ADMIN BRUTE-FORCE LOCKOUT TIMER & 15-MIN INACTIVITY AUTO-LOCK
+  // --------------------------------------------------------------------------
+  useEffect(() => {
+    if (!lockoutUntil) return;
+    const interval = setInterval(() => {
+      const remaining = Math.ceil((lockoutUntil - Date.now()) / 1000);
+      if (remaining <= 0) {
+        setLockoutUntil(0);
+        setLockoutSecondsLeft(0);
+        setFailedPinAttempts(0);
+        setAdminAuthError('');
+      } else {
+        setLockoutSecondsLeft(remaining);
+      }
+    }, 500);
+    return () => clearInterval(interval);
+  }, [lockoutUntil]);
+
+  useEffect(() => {
+    if (!adminUnlocked) return;
+    const updateActivity = () => {
+      lastAdminActivityRef.current = Date.now();
+    };
+    window.addEventListener('touchstart', updateActivity);
+    window.addEventListener('click', updateActivity);
+    window.addEventListener('keydown', updateActivity);
+
+    const idleCheck = setInterval(() => {
+      // Auto-lock Admin Portal after 15 minutes of inactivity
+      if (Date.now() - lastAdminActivityRef.current > 15 * 60 * 1000) {
+        setAdminUnlocked(false);
+        showToast('Admin Portal auto-locked due to inactivity', 'info');
+      }
+    }, 15000);
+
+    return () => {
+      window.removeEventListener('touchstart', updateActivity);
+      window.removeEventListener('click', updateActivity);
+      window.removeEventListener('keydown', updateActivity);
+      clearInterval(idleCheck);
+    };
+  }, [adminUnlocked]);
 
   // --------------------------------------------------------------------------
   // 1. FIREBASE AUTHENTICATION
@@ -492,11 +613,19 @@ export default function App() {
 
     const unsubConfig = onSnapshot(
       configDocRef,
-      (docSnap) => {
+      async (docSnap) => {
         if (docSnap.exists()) {
           const data = docSnap.data();
           if (data.windows) setMealWindows(data.windows);
           if (data.overrideActiveWindow) setOverrideActiveWindow(data.overrideActiveWindow);
+          if (data.adminPinHash) {
+            setStoredPinHash(String(data.adminPinHash));
+          } else if (data.adminPin) {
+            // Migrate any legacy plaintext PIN into SHA-256 hash automatically
+            const hashed = await hashAdminPin(data.adminPin);
+            setStoredPinHash(hashed);
+            await setDoc(configDocRef, { adminPinHash: hashed, adminPin: null }, { merge: true });
+          }
         }
       },
       (err) => console.error('Config listener error:', err)
@@ -546,7 +675,13 @@ export default function App() {
   const processStudentEntry = async (scannedRawId, frameBase64 = null, isManualOverride = false) => {
     if (!user || isProcessingScan) return;
 
-    const cleanId = (scannedRawId || '').trim().toUpperCase();
+    // Prevent unauthorized admin overrides if Admin Portal is locked
+    if (isManualOverride && !adminUnlocked) {
+      showToast('Admin authorization required for override', 'error');
+      return;
+    }
+
+    const cleanId = sanitizeStudentId(scannedRawId);
     if (!cleanId) return;
 
     const now = Date.now();
@@ -577,7 +712,7 @@ export default function App() {
       }
 
       // Step A: Lookup student in database
-      const student = students.find((s) => s.id.toUpperCase() === cleanId);
+      const student = students.find((s) => sanitizeStudentId(s.id) === cleanId);
       if (!student) {
         playTone('error', muted);
         const violationObj = {
@@ -622,7 +757,7 @@ export default function App() {
 
       // Step B: Check Duplicate Meal in Active Window
       const duplicateRecord = todaysCheckIns.find(
-        (c) => c.studentId.toUpperCase() === cleanId && c.mealWindow === activeMeal.key
+        (c) => sanitizeStudentId(c.studentId) === cleanId && c.mealWindow === activeMeal.key
       );
 
       if (duplicateRecord && !isManualOverride) {
@@ -664,7 +799,7 @@ export default function App() {
           if (aiResult.religiousAttireDetected) reasons.push('Religious attire prohibited');
           if (aiResult.shortSkirtDetected) reasons.push('Short skirt prohibited');
           if (aiResult.longHairMenDetected) reasons.push('Men hair exceeds 3cm limit');
-          const combinedReason = reasons.length > 0 ? reasons.join(' • ') : (aiResult.violationReason || 'Dress/grooming/identity violation');
+          const combinedReason = reasons.length > 0 ? reasons.join(' • ') : sanitizeText(aiResult.violationReason || 'Dress/grooming/identity violation', 160);
 
           const violationObj = {
             id: `VIO-${Date.now()}`,
@@ -763,7 +898,7 @@ export default function App() {
       setCameraActive(true);
     } catch (err) {
       console.error('Camera start failed:', err);
-      setCameraError('Unable to access camera. Please allow camera permissions in Safari/Chrome or use Quick Simulator below.');
+      setCameraError('Unable to access camera. Please allow camera permissions in Safari/Chrome or use Quick Gate Check below.');
       setCameraActive(false);
     }
   };
@@ -819,13 +954,13 @@ export default function App() {
   }, [cameraActive, isProcessingScan, students, todaysCheckIns, activeMeal, liveAiPreviewMode, muted]);
 
   // --------------------------------------------------------------------------
-  // 6. EXCEL (.XLSX) & CSV BATCH STUDENT UPLOADER
+  // 6. EXCEL (.XLSX) & CSV BATCH STUDENT UPLOADER (SANITIZED)
   // --------------------------------------------------------------------------
   const handleFileUpload = async (e) => {
     const file = e.target.files?.[0];
-    if (!file || !user) return;
+    if (!file || !user || !adminUnlocked) return;
 
-    setUploadStatus({ loading: true, message: 'Parsing student spreadsheet...' });
+    setUploadStatus({ loading: true, message: 'Parsing and sanitizing student spreadsheet...' });
     try {
       await loadScript('https://cdn.sheetjs.com/xlsx-0.20.2/package/dist/xlsx.full.min.js');
       const data = await file.arrayBuffer();
@@ -841,7 +976,7 @@ export default function App() {
       const newRecords = [];
       let importedCount = 0;
 
-      rows.forEach((row, idx) => {
+      rows.slice(0, 2000).forEach((row, idx) => {
         const rawId = row.ID || row.id || row.StudentID || row['Student ID'] || row.student_id || `WCU${Date.now().toString().slice(-4)}${idx}`;
         const rawName = row.Name || row.FullName || row['Full Name'] || row.fullName || row.StudentName || `Student ${idx + 1}`;
         const rawDept = row.Department || row.department || row.Dept || 'General';
@@ -849,18 +984,19 @@ export default function App() {
         const rawYear = row.Year || row.year || row.Batch || '1st';
         const rawPhoto = row.Photo || row.PhotoURL || row.photoUrl || row.Image || '';
 
-        const cleanId = String(rawId).trim().toUpperCase();
+        const cleanId = sanitizeStudentId(rawId);
         if (!cleanId) return;
 
-        const cleanName = String(rawName).trim();
+        const cleanName = sanitizeText(rawName, 60) || `Student ${idx + 1}`;
+        const cleanGender = sanitizeText(rawGender, 12).toLowerCase().startsWith('f') ? 'Female' : 'Male';
         const record = {
           id: cleanId,
           docId: cleanId,
           fullName: cleanName,
-          department: String(rawDept).trim(),
-          gender: String(rawGender).trim(),
-          year: String(rawYear).trim(),
-          photoUrl: String(rawPhoto).trim() || getAvatarFallback(cleanName),
+          department: sanitizeText(rawDept, 50) || 'General',
+          gender: cleanGender,
+          year: sanitizeText(rawYear, 15) || '1st',
+          photoUrl: sanitizePhotoUrl(rawPhoto, cleanName),
           status: 'Active',
           createdAt: Date.now()
         };
@@ -869,12 +1005,16 @@ export default function App() {
       });
 
       if (isFirebaseConfigured && db) {
-        const batch = writeBatch(db);
-        newRecords.forEach((rec) => {
-          const studentRef = doc(db, 'artifacts', appId, 'public', 'data', 'students', rec.id);
-          batch.set(studentRef, rec);
-        });
-        await batch.commit();
+        // Firestore batch limit is 500 writes per batch
+        for (let i = 0; i < newRecords.length; i += 450) {
+          const chunk = newRecords.slice(i, i + 450);
+          const batch = writeBatch(db);
+          chunk.forEach((rec) => {
+            const studentRef = doc(db, 'artifacts', appId, 'public', 'data', 'students', rec.id);
+            batch.set(studentRef, rec);
+          });
+          await batch.commit();
+        }
       } else {
         setStudents((prev) => {
           const map = new Map(prev.map((s) => [s.id, s]));
@@ -914,7 +1054,7 @@ export default function App() {
   };
 
   // --------------------------------------------------------------------------
-  // 7. ADMIN CRUD & SETTINGS HANDLERS
+  // 7. ADMIN CRUD & CRYPTOGRAPHIC PIN SETTINGS HANDLERS
   // --------------------------------------------------------------------------
   const handleStudentPhotoUpload = (e) => {
     const file = e.target.files?.[0];
@@ -940,13 +1080,21 @@ export default function App() {
 
   const handleAddSingleStudent = async (e) => {
     e.preventDefault();
-    if (!newStudent.id.trim() || !newStudent.fullName.trim() || !user) return;
-    const cleanId = newStudent.id.trim().toUpperCase();
+    if (!adminUnlocked || !user) return;
+    const cleanId = sanitizeStudentId(newStudent.id);
+    const cleanName = sanitizeText(newStudent.fullName, 60);
+    if (!cleanId || !cleanName) {
+      showToast('Valid Student ID and Full Name are required', 'error');
+      return;
+    }
     const record = {
-      ...newStudent,
       id: cleanId,
       docId: cleanId,
-      photoUrl: newStudent.photoUrl.trim() || getAvatarFallback(newStudent.fullName),
+      fullName: cleanName,
+      department: sanitizeText(newStudent.department, 50) || 'General',
+      gender: newStudent.gender === 'Female' ? 'Female' : 'Male',
+      year: sanitizeText(newStudent.year, 15) || '1st',
+      photoUrl: sanitizePhotoUrl(newStudent.photoUrl, cleanName),
       status: 'Active',
       createdAt: Date.now()
     };
@@ -964,7 +1112,7 @@ export default function App() {
   };
 
   const handleToggleStudentStatus = async (student) => {
-    if (!user) return;
+    if (!user || !adminUnlocked) return;
     const nextStatus = student.status === 'Suspended' ? 'Active' : 'Suspended';
     if (isFirebaseConfigured && db) {
       await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'students', student.id), {
@@ -979,7 +1127,7 @@ export default function App() {
   };
 
   const handleDeleteStudent = async (studentId) => {
-    if (!user) return;
+    if (!user || !adminUnlocked) return;
     if (isFirebaseConfigured && db) {
       await deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', 'students', studentId));
     } else {
@@ -989,7 +1137,7 @@ export default function App() {
   };
 
   const handleClearAllViolations = async () => {
-    if (!user || violations.length === 0) return;
+    if (!user || !adminUnlocked || violations.length === 0) return;
     if (isFirebaseConfigured && db) {
       const batch = writeBatch(db);
       violations.forEach((v) => {
@@ -1003,7 +1151,7 @@ export default function App() {
   };
 
   const handleSaveMealWindows = async (updatedWindows, updatedOverride) => {
-    if (!user) return;
+    if (!user || !adminUnlocked) return;
     setMealWindows(updatedWindows);
     setOverrideActiveWindow(updatedOverride);
     if (isFirebaseConfigured && db) {
@@ -1016,15 +1164,66 @@ export default function App() {
     showToast('Meal schedule settings saved', 'success');
   };
 
-  const handleAdminUnlock = (e) => {
+  const handleAdminUnlock = async (e) => {
     e.preventDefault();
-    if (adminPassInput === 'admin123' || adminPassInput === 'wcu2026') {
+    if (lockoutUntil && Date.now() < lockoutUntil) {
+      setAdminAuthError(`Too many failed attempts. Locked for ${lockoutSecondsLeft}s.`);
+      return;
+    }
+
+    const enteredPin = adminPassInput.trim();
+    if (!enteredPin) return;
+
+    const enteredHash = await hashAdminPin(enteredPin);
+    const envPin = import.meta.env.VITE_ADMIN_PIN || '';
+    const fallbackPin = envPin || 'WCU#Admin2026!';
+    const expectedHash = storedPinHash || (await hashAdminPin(fallbackPin));
+
+    if (enteredHash === expectedHash) {
       setAdminUnlocked(true);
       setAdminAuthError('');
       setAdminPassInput('');
+      setFailedPinAttempts(0);
+      lastAdminActivityRef.current = Date.now();
     } else {
-      setAdminAuthError('Invalid PIN. Use demo passcode: admin123');
+      const nextAttempts = failedPinAttempts + 1;
+      setFailedPinAttempts(nextAttempts);
+      setAdminPassInput('');
+      if (nextAttempts >= 5) {
+        const lockTime = Date.now() + 60 * 1000;
+        setLockoutUntil(lockTime);
+        setLockoutSecondsLeft(60);
+        setAdminAuthError('5 failed attempts. Admin login locked for 60 seconds.');
+      } else {
+        setAdminAuthError(`Incorrect Administrator PIN (${5 - nextAttempts} attempts left before lockout).`);
+      }
     }
+  };
+
+  const handleUpdateAdminPin = async (e) => {
+    e.preventDefault();
+    if (!adminUnlocked) return;
+    const trimmed = newPinInput.trim();
+    if (trimmed.length < 6) {
+      showToast('New PIN must be at least 6 characters for strong security', 'error');
+      return;
+    }
+    if (trimmed !== confirmPinInput.trim()) {
+      showToast('PIN confirmation does not match', 'error');
+      return;
+    }
+    const newHash = await hashAdminPin(trimmed);
+    setStoredPinHash(newHash);
+    setNewPinInput('');
+    setConfirmPinInput('');
+    if (isFirebaseConfigured && db) {
+      await setDoc(
+        doc(db, 'artifacts', appId, 'public', 'data', 'settings', 'mealWindows'),
+        { adminPinHash: newHash, adminPin: null },
+        { merge: true }
+      );
+    }
+    showToast('New encrypted Admin PIN saved & active!', 'success');
   };
 
   // Generate high-res printable PNG sheet & show iOS-compatible modal + download
@@ -1518,14 +1717,14 @@ export default function App() {
       {activeRoute === 'admin' && (
         <main className="max-w-7xl mx-auto px-4 sm:px-6 py-6">
           {!adminUnlocked ? (
-            /* Admin Authentication Gate */
+            /* Hardened Admin Authentication Gate */
             <div className="max-w-md mx-auto mt-12 bg-slate-900 border border-slate-800 rounded-3xl p-8 shadow-2xl">
               <div className="w-14 h-14 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center mx-auto mb-4">
                 <Lock className="w-7 h-7 text-emerald-400" />
               </div>
               <h2 className="text-2xl font-bold text-center text-white mb-1">Admin Portal Login</h2>
               <p className="text-xs text-center text-slate-400 mb-6">
-                Connected to <strong>wachemo-cafeteria</strong> Firebase Cloud. Enter administrator passcode to manage student QR IDs, meal windows, and violations.
+                Protected by SHA-256 PIN verification, brute-force lockout, and 15-minute idle auto-lock.
               </p>
 
               <form onSubmit={handleAdminUnlock} className="space-y-4">
@@ -1535,10 +1734,12 @@ export default function App() {
                   </label>
                   <input
                     type="password"
+                    autoComplete="current-password"
+                    disabled={lockoutSecondsLeft > 0}
                     value={adminPassInput}
                     onChange={(e) => setAdminPassInput(e.target.value)}
-                    placeholder="Enter PIN (default: admin123)"
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-emerald-500"
+                    placeholder={lockoutSecondsLeft > 0 ? `Locked (${lockoutSecondsLeft}s)...` : 'Enter private Admin PIN...'}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-emerald-500 disabled:opacity-50"
                   />
                 </div>
                 {adminAuthError && (
@@ -1546,9 +1747,10 @@ export default function App() {
                 )}
                 <button
                   type="submit"
-                  className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm shadow-lg"
+                  disabled={lockoutSecondsLeft > 0 || !adminPassInput.trim()}
+                  className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white font-bold text-sm shadow-lg"
                 >
-                  Unlock Admin Dashboard
+                  {lockoutSecondsLeft > 0 ? `Locked (${lockoutSecondsLeft}s)` : 'Unlock Admin Dashboard'}
                 </button>
               </form>
             </div>
@@ -1563,7 +1765,7 @@ export default function App() {
                     { id: 'students', label: 'Excel/CSV Import & Registry', icon: FileSpreadsheet },
                     { id: 'cards', label: 'Printable QR ID Cards', icon: Printer },
                     { id: 'violations', label: `Violations (${violations.length})`, icon: AlertTriangle },
-                    { id: 'settings', label: 'Meal Windows', icon: Clock }
+                    { id: 'settings', label: 'Meal Windows & Security', icon: Clock }
                   ].map((tab) => {
                     const Icon = tab.icon;
                     return (
@@ -1588,7 +1790,7 @@ export default function App() {
                   className="px-3 py-2 rounded-xl text-xs font-semibold text-slate-400 hover:text-rose-400 flex items-center gap-1.5"
                 >
                   <LogOut className="w-4 h-4" />
-                  <span>Lock</span>
+                  <span>Lock Now</span>
                 </button>
               </div>
 
@@ -2016,7 +2218,7 @@ export default function App() {
                 </div>
               )}
 
-              {/* TAB 5: MEAL WINDOWS CONFIGURATION */}
+              {/* TAB 5: MEAL WINDOWS & SECURITY CONFIGURATION */}
               {adminTab === 'settings' && (
                 <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 max-w-2xl">
                   <h3 className="text-lg font-bold text-white mb-1">Meal Time Windows & Duplicate Lock</h3>
@@ -2077,6 +2279,43 @@ export default function App() {
                         </div>
                       );
                     })}
+                  </div>
+
+                  {/* Change Admin Portal PIN (SHA-256 Encrypted) */}
+                  <div className="mt-8 pt-6 border-t border-slate-800">
+                    <h4 className="text-base font-bold text-white mb-1 flex items-center gap-2">
+                      <ShieldCheck className="w-4 h-4 text-emerald-400" />
+                      <span>Change Admin Portal PIN (SHA-256 Encrypted)</span>
+                    </h4>
+                    <p className="text-xs text-slate-400 mb-3">
+                      Your PIN is hashed with SHA-256 before saving to Firestore so the plaintext passcode is never stored or visible in your database.
+                    </p>
+                    <form onSubmit={handleUpdateAdminPin} className="space-y-2.5">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <input
+                          type="password"
+                          autoComplete="new-password"
+                          value={newPinInput}
+                          onChange={(e) => setNewPinInput(e.target.value)}
+                          placeholder="New private PIN (min 6 chars)..."
+                          className="bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-sm text-white focus:outline-none focus:border-emerald-500"
+                        />
+                        <input
+                          type="password"
+                          autoComplete="new-password"
+                          value={confirmPinInput}
+                          onChange={(e) => setConfirmPinInput(e.target.value)}
+                          placeholder="Confirm new PIN..."
+                          className="bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-sm text-white focus:outline-none focus:border-emerald-500"
+                        />
+                      </div>
+                      <button
+                        type="submit"
+                        className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs sm:text-sm"
+                      >
+                        Save Encrypted PIN
+                      </button>
+                    </form>
                   </div>
                 </div>
               )}
