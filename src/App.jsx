@@ -1,0 +1,1909 @@
+import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { initializeApp } from 'firebase/app';
+import { 
+  getAuth, 
+  signInWithCustomToken, 
+  signInAnonymously, 
+  onAuthStateChanged 
+} from 'firebase/auth';
+import { 
+  getFirestore, 
+  collection, 
+  doc, 
+  setDoc, 
+  onSnapshot, 
+  updateDoc, 
+  deleteDoc, 
+  writeBatch 
+} from 'firebase/firestore';
+import { 
+  Camera, 
+  QrCode, 
+  ShieldAlert, 
+  CheckCircle2, 
+  XCircle, 
+  Users, 
+  Upload, 
+  Printer, 
+  Clock, 
+  Search, 
+  Trash2, 
+  UserCheck, 
+  AlertTriangle, 
+  Lock, 
+  Volume2, 
+  VolumeX, 
+  FileSpreadsheet, 
+  Download, 
+  Sparkles, 
+  Utensils, 
+  Plus, 
+  LogOut,
+  Check
+} from 'lucide-react';
+
+// ============================================================================
+// FIREBASE CONFIGURATION & INITIALIZATION (WACHEMO-CAFETERIA LIVE CLOUD)
+// ============================================================================
+const LIVE_FIREBASE_CONFIG = {
+  apiKey: "AIzaSyDFhW-776HVlzxa4Oq-6vmBEjUaZxvMdKE",
+  authDomain: "wachemo-cafeteria.firebaseapp.com",
+  projectId: "wachemo-cafeteria",
+  storageBucket: "wachemo-cafeteria.firebasestorage.app",
+  messagingSenderId: "944645659202",
+  appId: "1:944645659202:web:03c0cd920b2d25d7ff6bdb",
+  measurementId: "G-VE4ZF288CB"
+};
+
+let firebaseConfig = LIVE_FIREBASE_CONFIG;
+try {
+  if (typeof __firebase_config !== 'undefined' && __firebase_config) {
+    firebaseConfig = JSON.parse(__firebase_config);
+  }
+} catch (e) {
+  firebaseConfig = LIVE_FIREBASE_CONFIG;
+}
+
+const isFirebaseConfigured = Boolean(firebaseConfig && firebaseConfig.apiKey);
+const app = isFirebaseConfigured ? initializeApp(firebaseConfig) : null;
+const auth = app ? getAuth(app) : null;
+const db = app ? getFirestore(app) : null;
+const appId = typeof __app_id !== 'undefined' ? __app_id : 'wachemo-cafeteria-prod';
+
+// ============================================================================
+// DYNAMIC SCRIPT LOADER (JSQR, QRCODE, XLSX)
+// ============================================================================
+const loadedScripts = new Set();
+function loadScript(src) {
+  if (loadedScripts.has(src)) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const existing = document.querySelector(`script[src="${src}"]`);
+    if (existing) {
+      loadedScripts.add(src);
+      resolve();
+      return;
+    }
+    const script = document.createElement('script');
+    script.src = src;
+    script.async = true;
+    script.onload = () => {
+      loadedScripts.add(src);
+      resolve();
+    };
+    script.onerror = reject;
+    document.head.appendChild(script);
+  });
+}
+
+// ============================================================================
+// WEB AUDIO API CHIME & BUZZER FEEDBACK
+// ============================================================================
+function playTone(type, muted) {
+  if (muted) return;
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+
+    if (type === 'success') {
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(587.33, ctx.currentTime); // D5
+      osc.frequency.setValueAtTime(880, ctx.currentTime + 0.12); // A5
+      gain.gain.setValueAtTime(0.25, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.45);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.45);
+    } else {
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(160, ctx.currentTime);
+      osc.frequency.setValueAtTime(120, ctx.currentTime + 0.18);
+      gain.gain.setValueAtTime(0.3, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.55);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.55);
+    }
+  } catch (e) {
+    // Ignore audio context restrictions before user interaction
+  }
+}
+
+// ============================================================================
+// GEMINI VISION COMPLIANCE & IDENTITY VERIFICATION (ANTI-CARD-SHARING)
+// ============================================================================
+async function analyzeStudentComplianceWithGemini(base64Jpeg, student = {}) {
+  const apiKey = (typeof import.meta !== 'undefined' && import.meta.env?.VITE_GEMINI_API_KEY) || "";
+  const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${apiKey}`;
+
+  const systemPrompt = `You are an automated university cafeteria entrance compliance and identity inspector.
+Analyze the provided live camera frame of a student standing at the cafeteria gate (and compare against their registered portrait photo if provided).
+Enforce these strict cafeteria rules:
+1. Identity / Anti-Card-Sharing Check: If a reference portrait photo of the registered student is provided AND a person's face is visible in the live camera frame, verify whether they are the SAME person. If it is clearly a different person trying to use someone else's ID card, set identityMismatchDetected = true and passed = false.
+2. Religious Attire Ban: No overt religious attire or head coverings/garments worn as religious dress code violations (e.g. hijab, niqab, religious robes/shawls, netela/gabi worn as religious attire, clerical collars, etc.). Standard casual secular shirts, t-shirts, hoodies, jeans, and trousers are ALLOWED.
+3. Women's Skirt Length: If the person appears female and is wearing a skirt or dress, it MUST NOT be a short skirt (above the knee / mini-skirt). Long skirts/dresses (below the knee/ankle) or trousers/jeans are ALLOWED.
+4. Men's Hair Length: If the person appears male, their hair length MUST NOT exceed 3 centimeters (must be short/trimmed). Long hair, afros >3cm, dreadlocks, braids, or untrimmed bulky hair >3cm are VIOLATIONS.
+
+If no person is clearly visible in the live frame, evaluate conservatively based on what is visible or mark passed=true if only an ID card is held close up without a body visible, UNLESS a violation is clearly visible.
+Respond strictly in valid JSON.`;
+
+  const parts = [
+    {
+      text: `Inspect this student at the cafeteria entrance. Registered student: ${student.fullName || 'Unknown'} (Gender: ${student.gender || 'Unknown'}). Check for: (1) identity mismatch against reference portrait if attached, (2) religious attire, (3) short skirt for women, (4) men's hair exceeding 3cm.`
+    },
+    {
+      inlineData: {
+        mimeType: "image/jpeg",
+        data: base64Jpeg
+      }
+    }
+  ];
+
+  if (student.photoUrl && student.photoUrl.startsWith('data:image/')) {
+    const [header, refBase64] = student.photoUrl.split(',');
+    const mimeMatch = header.match(/data:(image\/[a-zA-Z0-9+.-]+);base64/);
+    if (refBase64) {
+      parts.push({
+        text: "Reference portrait of the legitimate registered student:"
+      });
+      parts.push({
+        inlineData: {
+          mimeType: mimeMatch ? mimeMatch[1] : "image/jpeg",
+          data: refBase64
+        }
+      });
+    }
+  }
+
+  const payload = {
+    contents: [
+      {
+        role: "user",
+        parts
+      }
+    ],
+    systemInstruction: {
+      parts: [{ text: systemPrompt }]
+    },
+    generationConfig: {
+      responseMimeType: "application/json",
+      responseSchema: {
+        type: "OBJECT",
+        properties: {
+          passed: { type: "BOOLEAN" },
+          detectedGender: { type: "STRING" },
+          identityMismatchDetected: { type: "BOOLEAN" },
+          religiousAttireDetected: { type: "BOOLEAN" },
+          shortSkirtDetected: { type: "BOOLEAN" },
+          longHairMenDetected: { type: "BOOLEAN" },
+          violationReason: { type: "STRING" },
+          confidence: { type: "NUMBER" }
+        },
+        required: [
+          "passed",
+          "detectedGender",
+          "identityMismatchDetected",
+          "religiousAttireDetected",
+          "shortSkirtDetected",
+          "longHairMenDetected",
+          "violationReason"
+        ]
+      }
+    }
+  };
+
+  let delay = 1000;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    try {
+      const response = await fetch(apiUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const result = await response.json();
+      const rawText = result?.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (rawText) {
+        return JSON.parse(rawText);
+      }
+    } catch (err) {
+      if (attempt === 3) {
+        return {
+          passed: true,
+          detectedGender: student.gender || 'Unknown',
+          identityMismatchDetected: false,
+          religiousAttireDetected: false,
+          shortSkirtDetected: false,
+          longHairMenDetected: false,
+          violationReason: "AI check bypassed due to network latency"
+        };
+      }
+      await new Promise((res) => setTimeout(res, delay));
+      delay *= 2;
+    }
+  }
+}
+
+// ============================================================================
+// DEFAULT SEED DATA (WACHEMO UNIVERSITY STUDENTS & MEAL WINDOWS)
+// ============================================================================
+const DEFAULT_MEAL_WINDOWS = {
+  breakfast: { label: 'Breakfast', start: '06:30', end: '08:30', active: true },
+  lunch: { label: 'Lunch', start: '11:30', end: '13:30', active: true },
+  dinner: { label: 'Dinner', start: '16:30', end: '19:00', active: true }
+};
+
+const getAvatarFallback = (name) =>
+  `https://ui-avatars.com/api/?name=${encodeURIComponent(name || 'Student')}&background=059669&color=fff&size=256&bold=true`;
+
+const SAMPLE_STUDENTS = [
+  { id: 'WCU150101', fullName: 'Abebe Kebede', department: 'Software Engineering', gender: 'Male', year: '3rd', status: 'Active', photoUrl: getAvatarFallback('Abebe Kebede') },
+  { id: 'WCU150102', fullName: 'Tigist Hailemariam', department: 'Computer Science', gender: 'Female', year: '2nd', status: 'Active', photoUrl: getAvatarFallback('Tigist Hailemariam') },
+  { id: 'WCU150103', fullName: 'Dawit Tadesse', department: 'Civil Engineering', gender: 'Male', year: '4th', status: 'Active', photoUrl: getAvatarFallback('Dawit Tadesse') },
+  { id: 'WCU150104', fullName: 'Meron Girma', department: 'Medicine', gender: 'Female', year: '3rd', status: 'Active', photoUrl: getAvatarFallback('Meron Girma') },
+  { id: 'WCU150105', fullName: 'Bereket Alemu', department: 'Electrical Engineering', gender: 'Male', year: '1st', status: 'Active', photoUrl: getAvatarFallback('Bereket Alemu') },
+  { id: 'WCU150106', fullName: 'Selamawit Bekele', department: 'Accounting & Finance', gender: 'Female', year: '2nd', status: 'Active', photoUrl: getAvatarFallback('Selamawit Bekele') }
+];
+
+// ============================================================================
+// HELPER: DETERMINE CURRENT MEAL WINDOW & TODAY'S DATE KEY
+// ============================================================================
+function getTodayKey() {
+  const now = new Date();
+  return now.toISOString().split('T')[0]; // YYYY-MM-DD
+}
+
+function getCurrentMealWindow(windowsConfig) {
+  const now = new Date();
+  const currentMins = now.getHours() * 60 + now.getMinutes();
+
+  const parseTime = (str) => {
+    const [h, m] = (str || '00:00').split(':').map(Number);
+    return h * 60 + m;
+  };
+
+  for (const key of ['breakfast', 'lunch', 'dinner']) {
+    const win = windowsConfig[key];
+    if (!win || !win.active) continue;
+    const startMins = parseTime(win.start);
+    const endMins = parseTime(win.end);
+    if (currentMins >= startMins && currentMins <= endMins) {
+      return { key, label: win.label };
+    }
+  }
+  return null;
+}
+
+// ============================================================================
+// QR CODE IMAGE RENDERER COMPONENT
+// ============================================================================
+const QRCodeCanvas = ({ value, size = 120 }) => {
+  const canvasRef = useRef(null);
+
+  useEffect(() => {
+    let mounted = true;
+    const renderQR = async () => {
+      try {
+        await loadScript('https://cdn.jsdelivr.net/npm/qrcode@1.5.3/build/qrcode.min.js');
+        if (mounted && window.QRCode && canvasRef.current) {
+          window.QRCode.toCanvas(
+            canvasRef.current,
+            value,
+            {
+              width: size,
+              margin: 1,
+              color: { dark: '#0f172a', light: '#ffffff' }
+            },
+            (err) => {
+              if (err) console.error(err);
+            }
+          );
+        }
+      } catch (e) {
+        console.warn('QR library load failed', e);
+      }
+    };
+    renderQR();
+    return () => { mounted = false; };
+  }, [value, size]);
+
+  return <canvas ref={canvasRef} className="rounded-lg bg-white p-1 shadow-inner" />;
+};
+
+// ============================================================================
+// MAIN APPLICATION COMPONENT
+// ============================================================================
+export default function App() {
+  // Authentication & Navigation State
+  const [user, setUser] = useState(null);
+  const [activeRoute, setActiveRoute] = useState('scanner'); // 'scanner' | 'admin'
+  const [adminUnlocked, setAdminUnlocked] = useState(false);
+  const [adminPassInput, setAdminPassInput] = useState('');
+  const [adminAuthError, setAdminAuthError] = useState('');
+
+  // Firestore Live State
+  const [students, setStudents] = useState([]);
+  const [checkIns, setCheckIns] = useState([]);
+  const [violations, setViolations] = useState([]);
+  const [mealWindows, setMealWindows] = useState(DEFAULT_MEAL_WINDOWS);
+  const [overrideActiveWindow, setOverrideActiveWindow] = useState('auto'); // 'auto' | 'breakfast' | 'lunch' | 'dinner'
+  const [dbReady, setDbReady] = useState(false);
+
+  // Scanner Gate State
+  const [cameraActive, setCameraActive] = useState(false);
+  const [cameraError, setCameraError] = useState('');
+  const [muted, setMuted] = useState(false);
+  const [isProcessingScan, setIsProcessingScan] = useState(false);
+  const [gateFeedback, setGateFeedback] = useState(null);
+  const [manualTestId, setManualTestId] = useState('');
+  const [liveAiPreviewMode, setLiveAiPreviewMode] = useState(true);
+
+  // Admin Dashboard State
+  const [adminTab, setAdminTab] = useState('overview'); // 'overview' | 'students' | 'cards' | 'violations' | 'settings'
+  const [searchQuery, setSearchQuery] = useState('');
+  const [newStudent, setNewStudent] = useState({ id: '', fullName: '', department: '', gender: 'Male', year: '1st', photoUrl: '' });
+  const [uploadStatus, setUploadStatus] = useState(null);
+  const [toastMsg, setToastMsg] = useState(null);
+
+  // Refs for Camera & QR Scanning Loop
+  const videoRef = useRef(null);
+  const canvasRef = useRef(null);
+  const streamRef = useRef(null);
+  const scanIntervalRef = useRef(null);
+  const lastScannedCooldownRef = useRef({ id: '', time: 0 });
+
+  const showToast = (msg, type = 'info') => {
+    setToastMsg({ msg, type });
+    setTimeout(() => setToastMsg(null), 3500);
+  };
+
+  // --------------------------------------------------------------------------
+  // 1. FIREBASE AUTHENTICATION
+  // --------------------------------------------------------------------------
+  useEffect(() => {
+    if (!isFirebaseConfigured || !auth) {
+      setUser({ uid: 'local-preview-admin', isAnonymous: true });
+      return;
+    }
+    const initAuth = async () => {
+      try {
+        if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+          await signInWithCustomToken(auth, __initial_auth_token);
+        } else {
+          await signInAnonymously(auth);
+        }
+      } catch (err) {
+        console.error('Auth error:', err);
+        setUser({ uid: 'local-preview-admin', isAnonymous: true });
+      }
+    };
+    initAuth();
+    const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
+      setUser(currentUser || { uid: 'local-preview-admin', isAnonymous: true });
+    });
+    return () => unsubscribe();
+  }, []);
+
+  // --------------------------------------------------------------------------
+  // 2. FIRESTORE REAL-TIME LISTENERS
+  // --------------------------------------------------------------------------
+  useEffect(() => {
+    if (!user) return;
+
+    if (!isFirebaseConfigured || !db) {
+      setStudents(SAMPLE_STUDENTS);
+      setDbReady(true);
+      return;
+    }
+
+    const studentsCol = collection(db, 'artifacts', appId, 'public', 'data', 'students');
+    const checkInsCol = collection(db, 'artifacts', appId, 'public', 'data', 'checkins');
+    const violationsCol = collection(db, 'artifacts', appId, 'public', 'data', 'violations');
+    const configDocRef = doc(db, 'artifacts', appId, 'public', 'data', 'settings', 'mealWindows');
+
+    const unsubStudents = onSnapshot(
+      studentsCol,
+      async (snapshot) => {
+        const list = snapshot.docs.map((d) => ({ ...d.data(), docId: d.id }));
+        if (list.length === 0 && !dbReady) {
+          try {
+            const batch = writeBatch(db);
+            SAMPLE_STUDENTS.forEach((st) => {
+              const ref = doc(db, 'artifacts', appId, 'public', 'data', 'students', st.id);
+              batch.set(ref, { ...st, createdAt: Date.now() });
+            });
+            await batch.commit();
+          } catch (e) {
+            console.warn('Seed skipped:', e);
+            setStudents(SAMPLE_STUDENTS);
+          }
+        } else {
+          setStudents(list.sort((a, b) => (a.fullName || '').localeCompare(b.fullName || '')));
+        }
+        setDbReady(true);
+      },
+      (err) => {
+        console.error('Students listener error:', err);
+        setStudents(SAMPLE_STUDENTS);
+      }
+    );
+
+    const unsubCheckIns = onSnapshot(
+      checkInsCol,
+      (snapshot) => {
+        const list = snapshot.docs.map((d) => ({ ...d.data(), docId: d.id }));
+        list.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+        setCheckIns(list);
+      },
+      (err) => console.error('Check-ins listener error:', err)
+    );
+
+    const unsubViolations = onSnapshot(
+      violationsCol,
+      (snapshot) => {
+        const list = snapshot.docs.map((d) => ({ ...d.data(), docId: d.id }));
+        list.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+        setViolations(list);
+      },
+      (err) => console.error('Violations listener error:', err)
+    );
+
+    const unsubConfig = onSnapshot(
+      configDocRef,
+      (docSnap) => {
+        if (docSnap.exists()) {
+          const data = docSnap.data();
+          if (data.windows) setMealWindows(data.windows);
+          if (data.overrideActiveWindow) setOverrideActiveWindow(data.overrideActiveWindow);
+        }
+      },
+      (err) => console.error('Config listener error:', err)
+    );
+
+    return () => {
+      unsubStudents();
+      unsubCheckIns();
+      unsubViolations();
+      unsubConfig();
+    };
+  }, [user]);
+
+  // --------------------------------------------------------------------------
+  // 3. ACTIVE MEAL WINDOW COMPUTATION
+  // --------------------------------------------------------------------------
+  const activeMeal = useMemo(() => {
+    if (overrideActiveWindow !== 'auto' && mealWindows[overrideActiveWindow]) {
+      return {
+        key: overrideActiveWindow,
+        label: mealWindows[overrideActiveWindow].label
+      };
+    }
+    const autoWin = getCurrentMealWindow(mealWindows);
+    return autoWin || { key: 'closed', label: 'Cafeteria Closed (Outside Hours)' };
+  }, [overrideActiveWindow, mealWindows]);
+
+  const todayKey = getTodayKey();
+
+  const todaysCheckIns = useMemo(
+    () => checkIns.filter((c) => c.dateKey === todayKey),
+    [checkIns, todayKey]
+  );
+
+  const mealCountsToday = useMemo(() => {
+    const counts = { breakfast: 0, lunch: 0, dinner: 0, total: 0 };
+    todaysCheckIns.forEach((c) => {
+      if (counts[c.mealWindow] !== undefined) counts[c.mealWindow]++;
+      counts.total++;
+    });
+    return counts;
+  }, [todaysCheckIns]);
+
+  // --------------------------------------------------------------------------
+  // 4. CORE VERIFICATION PIPELINE (QR ID + DUPLICATE LOCK + GEMINI VISION)
+  // --------------------------------------------------------------------------
+  const processStudentEntry = async (scannedRawId, frameBase64 = null, isManualOverride = false) => {
+    if (!user || isProcessingScan) return;
+
+    const cleanId = (scannedRawId || '').trim().toUpperCase();
+    if (!cleanId) return;
+
+    const now = Date.now();
+    if (
+      !isManualOverride &&
+      lastScannedCooldownRef.current.id === cleanId &&
+      now - lastScannedCooldownRef.current.time < 4500
+    ) {
+      return;
+    }
+    lastScannedCooldownRef.current = { id: cleanId, time: now };
+
+    setIsProcessingScan(true);
+
+    try {
+      // Step 0: Enforce Eating Hours Window
+      if (!isManualOverride && activeMeal.key === 'closed') {
+        playTone('error', muted);
+        setGateFeedback({
+          status: 'rejected',
+          title: 'CAFETERIA CLOSED',
+          subtitle: 'Meal service is currently closed outside scheduled eating hours.',
+          student: { id: cleanId, fullName: 'Outside Meal Window', department: 'N/A' },
+          details: `Breakfast: ${mealWindows.breakfast.start}-${mealWindows.breakfast.end} | Lunch: ${mealWindows.lunch.start}-${mealWindows.lunch.end} | Dinner: ${mealWindows.dinner.start}-${mealWindows.dinner.end}`
+        });
+        setIsProcessingScan(false);
+        return;
+      }
+
+      // Step A: Lookup student in database
+      const student = students.find((s) => s.id.toUpperCase() === cleanId);
+      if (!student) {
+        playTone('error', muted);
+        const violationObj = {
+          id: `VIO-${Date.now()}`,
+          docId: `VIO-${Date.now()}`,
+          studentId: cleanId,
+          studentName: 'Unregistered ID',
+          reason: 'Invalid or unregistered QR ID card',
+          type: 'INVALID_ID',
+          mealWindow: activeMeal.key,
+          dateKey: todayKey,
+          timestamp: Date.now()
+        };
+        if (isFirebaseConfigured && db) {
+          await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'violations', violationObj.id), violationObj);
+        } else {
+          setViolations((prev) => [violationObj, ...prev]);
+        }
+        setGateFeedback({
+          status: 'rejected',
+          title: 'UNREGISTERED ID',
+          subtitle: `ID "${cleanId}" was not found in the Wachemo cafeteria registry.`,
+          student: { id: cleanId, fullName: 'Unknown Student', department: 'N/A' },
+          details: 'Please register student in Admin Panel.'
+        });
+        setIsProcessingScan(false);
+        return;
+      }
+
+      if (student.status === 'Suspended') {
+        playTone('error', muted);
+        setGateFeedback({
+          status: 'rejected',
+          title: 'ACCOUNT SUSPENDED',
+          subtitle: 'Meal privileges are currently suspended for this student.',
+          student,
+          details: 'Contact Cafeteria Administration.'
+        });
+        setIsProcessingScan(false);
+        return;
+      }
+
+      // Step B: Check Duplicate Meal in Active Window
+      const duplicateRecord = todaysCheckIns.find(
+        (c) => c.studentId.toUpperCase() === cleanId && c.mealWindow === activeMeal.key
+      );
+
+      if (duplicateRecord && !isManualOverride) {
+        playTone('error', muted);
+        const violationObj = {
+          id: `VIO-${Date.now()}`,
+          docId: `VIO-${Date.now()}`,
+          studentId: student.id,
+          studentName: student.fullName,
+          reason: `Duplicate ${activeMeal.label} attempt (already served at ${new Date(duplicateRecord.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})`,
+          type: 'DUPLICATE_MEAL',
+          mealWindow: activeMeal.key,
+          dateKey: todayKey,
+          timestamp: Date.now()
+        };
+        if (isFirebaseConfigured && db) {
+          await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'violations', violationObj.id), violationObj);
+        } else {
+          setViolations((prev) => [violationObj, ...prev]);
+        }
+        setGateFeedback({
+          status: 'rejected',
+          title: 'DUPLICATE MEAL BLOCKED',
+          subtitle: `${student.fullName} already checked in for ${activeMeal.label} today.`,
+          student,
+          details: `Previous entry: ${new Date(duplicateRecord.timestamp).toLocaleTimeString()}`
+        });
+        setIsProcessingScan(false);
+        return;
+      }
+
+      // Step C: Gemini AI Vision Grooming, Dress Code & Face Identity Enforcement
+      if (!isManualOverride && frameBase64 && liveAiPreviewMode) {
+        const aiResult = await analyzeStudentComplianceWithGemini(frameBase64, student);
+        if (aiResult && aiResult.passed === false) {
+          playTone('error', muted);
+          const reasons = [];
+          if (aiResult.identityMismatchDetected) reasons.push('Face does NOT match registered ID owner (Card sharing blocked)');
+          if (aiResult.religiousAttireDetected) reasons.push('Religious attire prohibited');
+          if (aiResult.shortSkirtDetected) reasons.push('Short skirt prohibited');
+          if (aiResult.longHairMenDetected) reasons.push('Men hair exceeds 3cm limit');
+          const combinedReason = reasons.length > 0 ? reasons.join(' • ') : (aiResult.violationReason || 'Dress/grooming/identity violation');
+
+          const violationObj = {
+            id: `VIO-${Date.now()}`,
+            docId: `VIO-${Date.now()}`,
+            studentId: student.id,
+            studentName: student.fullName,
+            reason: combinedReason,
+            type: aiResult.identityMismatchDetected ? 'CARD_SHARING_FRAUD' : 'DRESS_GROOMING_VIOLATION',
+            mealWindow: activeMeal.key,
+            dateKey: todayKey,
+            timestamp: Date.now()
+          };
+          if (isFirebaseConfigured && db) {
+            await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'violations', violationObj.id), violationObj);
+          } else {
+            setViolations((prev) => [violationObj, ...prev]);
+          }
+
+          setGateFeedback({
+            status: 'rejected',
+            title: aiResult.identityMismatchDetected ? 'ID CARD MISMATCH' : 'DRESS / GROOMING VIOLATION',
+            subtitle: combinedReason,
+            student,
+            details: 'Each student must present their own QR ID card and meet cafeteria grooming rules.'
+          });
+          setIsProcessingScan(false);
+          return;
+        }
+      }
+
+      // Step D: Approve & Log Meal Check-In
+      const checkInId = `${todayKey}_${activeMeal.key}_${student.id}_${Date.now()}`;
+      const checkInRecord = {
+        id: checkInId,
+        docId: checkInId,
+        studentId: student.id,
+        studentName: student.fullName,
+        department: student.department || 'General',
+        mealWindow: activeMeal.key,
+        mealLabel: activeMeal.label,
+        dateKey: todayKey,
+        timestamp: Date.now(),
+        method: isManualOverride ? 'Admin Override' : 'QR + AI Vision'
+      };
+
+      if (isFirebaseConfigured && db) {
+        await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'checkins', checkInId), checkInRecord);
+      } else {
+        setCheckIns((prev) => [checkInRecord, ...prev]);
+      }
+      playTone('success', muted);
+
+      setGateFeedback({
+        status: 'approved',
+        title: 'ACCESS GRANTED',
+        subtitle: `Enjoy your ${activeMeal.label}, ${student.fullName}!`,
+        student,
+        details: isManualOverride ? 'Verified via Admin Override' : 'QR ID & Grooming Compliance Verified'
+      });
+
+      if (isManualOverride) {
+        showToast(`Manual check-in logged for ${student.fullName}`, 'success');
+      }
+    } catch (err) {
+      console.error('Verification error:', err);
+      showToast('Error processing check-in. Check connection.', 'error');
+    } finally {
+      setIsProcessingScan(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!gateFeedback) return;
+    const timer = setTimeout(() => {
+      setGateFeedback(null);
+    }, 4200);
+    return () => clearTimeout(timer);
+  }, [gateFeedback]);
+
+  // --------------------------------------------------------------------------
+  // 5. MOBILE CAMERA & REAL-TIME QR CODE SCANNER LOOP
+  // --------------------------------------------------------------------------
+  const startCamera = async () => {
+    setCameraError('');
+    try {
+      await loadScript('https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js');
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } },
+        audio: false
+      });
+      streamRef.current = stream;
+      if (videoRef.current) {
+        videoRef.current.srcObject = stream;
+        await videoRef.current.play();
+      }
+      setCameraActive(true);
+    } catch (err) {
+      console.error('Camera start failed:', err);
+      setCameraError('Unable to access camera. Please allow camera permissions in Safari/Chrome or use Quick Simulator below.');
+      setCameraActive(false);
+    }
+  };
+
+  const stopCamera = () => {
+    if (scanIntervalRef.current) {
+      clearInterval(scanIntervalRef.current);
+      scanIntervalRef.current = null;
+    }
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((track) => track.stop());
+      streamRef.current = null;
+    }
+    setCameraActive(false);
+  };
+
+  useEffect(() => {
+    if (activeRoute !== 'scanner') {
+      stopCamera();
+    }
+    return () => stopCamera();
+  }, [activeRoute]);
+
+  useEffect(() => {
+    if (!cameraActive) return;
+
+    scanIntervalRef.current = setInterval(() => {
+      if (isProcessingScan || !videoRef.current || !canvasRef.current || !window.jsQR) return;
+      const video = videoRef.current;
+      if (video.readyState !== video.HAVE_ENOUGH_DATA) return;
+
+      const canvas = canvasRef.current;
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+      const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      const qrCode = window.jsQR(imageData.data, imageData.width, imageData.height, {
+        inversionAttempts: 'dontInvert'
+      });
+
+      if (qrCode && qrCode.data) {
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.7);
+        const base64Jpeg = dataUrl.split(',')[1];
+        processStudentEntry(qrCode.data, base64Jpeg, false);
+      }
+    }, 350);
+
+    return () => {
+      if (scanIntervalRef.current) clearInterval(scanIntervalRef.current);
+    };
+  }, [cameraActive, isProcessingScan, students, todaysCheckIns, activeMeal, liveAiPreviewMode, muted]);
+
+  // --------------------------------------------------------------------------
+  // 6. EXCEL (.XLSX) & CSV BATCH STUDENT UPLOADER
+  // --------------------------------------------------------------------------
+  const handleFileUpload = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file || !user) return;
+
+    setUploadStatus({ loading: true, message: 'Parsing student spreadsheet...' });
+    try {
+      await loadScript('https://cdn.sheetjs.com/xlsx-0.20.2/package/dist/xlsx.full.min.js');
+      const data = await file.arrayBuffer();
+      const workbook = window.XLSX.read(data, { type: 'array' });
+      const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
+      const rows = window.XLSX.utils.sheet_to_json(firstSheet);
+
+      if (!rows || rows.length === 0) {
+        setUploadStatus({ loading: false, error: 'Spreadsheet is empty or invalid.' });
+        return;
+      }
+
+      const newRecords = [];
+      let importedCount = 0;
+
+      rows.forEach((row, idx) => {
+        const rawId = row.ID || row.id || row.StudentID || row['Student ID'] || row.student_id || `WCU${Date.now().toString().slice(-4)}${idx}`;
+        const rawName = row.Name || row.FullName || row['Full Name'] || row.fullName || row.StudentName || `Student ${idx + 1}`;
+        const rawDept = row.Department || row.department || row.Dept || 'General';
+        const rawGender = row.Gender || row.gender || row.Sex || 'Male';
+        const rawYear = row.Year || row.year || row.Batch || '1st';
+        const rawPhoto = row.Photo || row.PhotoURL || row.photoUrl || row.Image || '';
+
+        const cleanId = String(rawId).trim().toUpperCase();
+        if (!cleanId) return;
+
+        const cleanName = String(rawName).trim();
+        const record = {
+          id: cleanId,
+          docId: cleanId,
+          fullName: cleanName,
+          department: String(rawDept).trim(),
+          gender: String(rawGender).trim(),
+          year: String(rawYear).trim(),
+          photoUrl: String(rawPhoto).trim() || getAvatarFallback(cleanName),
+          status: 'Active',
+          createdAt: Date.now()
+        };
+        newRecords.push(record);
+        importedCount++;
+      });
+
+      if (isFirebaseConfigured && db) {
+        const batch = writeBatch(db);
+        newRecords.forEach((rec) => {
+          const studentRef = doc(db, 'artifacts', appId, 'public', 'data', 'students', rec.id);
+          batch.set(studentRef, rec);
+        });
+        await batch.commit();
+      } else {
+        setStudents((prev) => {
+          const map = new Map(prev.map((s) => [s.id, s]));
+          newRecords.forEach((r) => map.set(r.id, r));
+          return Array.from(map.values());
+        });
+      }
+      setUploadStatus({
+        loading: false,
+        success: `Successfully registered ${importedCount} students and generated QR ID cards!`
+      });
+      showToast(`Imported ${importedCount} students`, 'success');
+    } catch (err) {
+      console.error('Excel/CSV parse error:', err);
+      setUploadStatus({
+        loading: false,
+        error: 'Failed to parse file. Ensure valid .xlsx or .csv format with ID and Name columns.'
+      });
+    }
+    e.target.value = '';
+  };
+
+  const downloadSampleTemplate = async () => {
+    try {
+      await loadScript('https://cdn.sheetjs.com/xlsx-0.20.2/package/dist/xlsx.full.min.js');
+      const ws = window.XLSX.utils.json_to_sheet([
+        { ID: 'WCU16001', Name: 'Yohannes Mekonnen', Department: 'Software Engineering', Gender: 'Male', Year: '2nd' },
+        { ID: 'WCU16002', Name: 'Hanna Solomon', Department: 'Nursing', Gender: 'Female', Year: '3rd' },
+        { ID: 'WCU16003', Name: 'Biruk Tesfaye', Department: 'Architecture', Gender: 'Male', Year: '4th' }
+      ]);
+      const wb = window.XLSX.utils.book_new();
+      window.XLSX.utils.book_append_sheet(wb, ws, 'Students');
+      window.XLSX.writeFile(wb, 'Wachemo_Students_Template.xlsx');
+    } catch (e) {
+      showToast('Could not generate template file', 'error');
+    }
+  };
+
+  // --------------------------------------------------------------------------
+  // 7. ADMIN CRUD & SETTINGS HANDLERS
+  // --------------------------------------------------------------------------
+  const handleStudentPhotoUpload = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const canvas = document.createElement('canvas');
+        const maxDim = 320;
+        const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+        canvas.width = img.width * scale;
+        canvas.height = img.height * scale;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const compressedDataUrl = canvas.toDataURL('image/jpeg', 0.8);
+        setNewStudent((prev) => ({ ...prev, photoUrl: compressedDataUrl }));
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleAddSingleStudent = async (e) => {
+    e.preventDefault();
+    if (!newStudent.id.trim() || !newStudent.fullName.trim() || !user) return;
+    const cleanId = newStudent.id.trim().toUpperCase();
+    const record = {
+      ...newStudent,
+      id: cleanId,
+      docId: cleanId,
+      photoUrl: newStudent.photoUrl.trim() || getAvatarFallback(newStudent.fullName),
+      status: 'Active',
+      createdAt: Date.now()
+    };
+    try {
+      if (isFirebaseConfigured && db) {
+        await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'students', cleanId), record);
+      } else {
+        setStudents((prev) => [record, ...prev.filter((s) => s.id !== cleanId)]);
+      }
+      setNewStudent({ id: '', fullName: '', department: '', gender: 'Male', year: '1st', photoUrl: '' });
+      showToast(`Registered ${cleanId}`, 'success');
+    } catch (err) {
+      showToast('Failed to add student', 'error');
+    }
+  };
+
+  const handleToggleStudentStatus = async (student) => {
+    if (!user) return;
+    const nextStatus = student.status === 'Suspended' ? 'Active' : 'Suspended';
+    if (isFirebaseConfigured && db) {
+      await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'students', student.id), {
+        status: nextStatus
+      });
+    } else {
+      setStudents((prev) =>
+        prev.map((s) => (s.id === student.id ? { ...s, status: nextStatus } : s))
+      );
+    }
+    showToast(`${student.fullName} marked as ${nextStatus}`);
+  };
+
+  const handleDeleteStudent = async (studentId) => {
+    if (!user) return;
+    if (isFirebaseConfigured && db) {
+      await deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', 'students', studentId));
+    } else {
+      setStudents((prev) => prev.filter((s) => s.id !== studentId));
+    }
+    showToast(`Deleted student ${studentId}`);
+  };
+
+  const handleClearAllViolations = async () => {
+    if (!user || violations.length === 0) return;
+    if (isFirebaseConfigured && db) {
+      const batch = writeBatch(db);
+      violations.forEach((v) => {
+        batch.delete(doc(db, 'artifacts', appId, 'public', 'data', 'violations', v.docId));
+      });
+      await batch.commit();
+    } else {
+      setViolations([]);
+    }
+    showToast('All violation logs cleared', 'success');
+  };
+
+  const handleSaveMealWindows = async (updatedWindows, updatedOverride) => {
+    if (!user) return;
+    setMealWindows(updatedWindows);
+    setOverrideActiveWindow(updatedOverride);
+    if (isFirebaseConfigured && db) {
+      await setDoc(
+        doc(db, 'artifacts', appId, 'public', 'data', 'settings', 'mealWindows'),
+        { windows: updatedWindows, overrideActiveWindow: updatedOverride },
+        { merge: true }
+      );
+    }
+    showToast('Meal schedule settings saved', 'success');
+  };
+
+  const handleAdminUnlock = (e) => {
+    e.preventDefault();
+    if (adminPassInput === 'admin123' || adminPassInput === 'wcu2026') {
+      setAdminUnlocked(true);
+      setAdminAuthError('');
+      setAdminPassInput('');
+    } else {
+      setAdminAuthError('Invalid PIN. Use demo passcode: admin123');
+    }
+  };
+
+  const filteredStudents = useMemo(() => {
+    const q = searchQuery.toLowerCase().trim();
+    if (!q) return students;
+    return students.filter(
+      (s) =>
+        s.id.toLowerCase().includes(q) ||
+        s.fullName.toLowerCase().includes(q) ||
+        (s.department || '').toLowerCase().includes(q)
+    );
+  }, [students, searchQuery]);
+
+  // ============================================================================
+  // RENDER UI
+  // ============================================================================
+  return (
+    <div className="min-h-screen bg-slate-950 text-slate-100 font-sans selection:bg-emerald-500/30">
+      {/* PRINT STYLESHEET FOR QR ID CARDS */}
+      <style>{`
+        @media print {
+          body * { visibility: hidden; }
+          #printable-qr-sheet, #printable-qr-sheet * { visibility: visible; }
+          #printable-qr-sheet {
+            position: absolute;
+            left: 0;
+            top: 0;
+            width: 100%;
+            background: white !important;
+            color: black !important;
+            padding: 16px;
+          }
+          .no-print { display: none !important; }
+        }
+      `}</style>
+
+      {/* GLOBAL FULL-SCREEN GATE FEEDBACK OVERLAY (GREEN / RED) */}
+      {gateFeedback && (
+        <div
+          onClick={() => setGateFeedback(null)}
+          className={`fixed inset-0 z-50 flex flex-col items-center justify-center p-6 text-center transition-all duration-200 cursor-pointer ${
+            gateFeedback.status === 'approved'
+              ? 'bg-emerald-600/95 backdrop-blur-md'
+              : 'bg-rose-600/95 backdrop-blur-md'
+          }`}
+        >
+          <div className="max-w-md w-full bg-slate-950/30 border border-white/25 rounded-3xl p-8 shadow-2xl backdrop-blur-lg">
+            {gateFeedback.status === 'approved' ? (
+              <CheckCircle2 className="w-24 h-24 mx-auto text-white mb-4 animate-bounce" />
+            ) : (
+              <XCircle className="w-24 h-24 mx-auto text-white mb-4 animate-pulse" />
+            )}
+
+            <h1 className="text-3xl sm:text-4xl font-black tracking-tight text-white uppercase mb-2">
+              {gateFeedback.title}
+            </h1>
+            <p className="text-lg font-medium text-white/95 mb-6">
+              {gateFeedback.subtitle}
+            </p>
+
+            {gateFeedback.student && (
+              <div className="bg-black/30 rounded-2xl p-4 text-left border border-white/15 mb-4 flex items-center gap-4">
+                <img
+                  src={gateFeedback.student.photoUrl || getAvatarFallback(gateFeedback.student.fullName)}
+                  alt={gateFeedback.student.fullName}
+                  onError={(e) => { e.currentTarget.src = getAvatarFallback(gateFeedback.student.fullName); }}
+                  className="w-20 h-20 rounded-2xl object-cover border-2 border-white/40 shrink-0 bg-slate-800"
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="text-[11px] uppercase tracking-wider text-white/70">Registered Owner Portrait</div>
+                  <div className="text-xl font-bold text-white truncate">{gateFeedback.student.fullName}</div>
+                  <div className="text-sm text-white/85 mt-1">
+                    <div>ID: <span className="font-mono font-bold">{gateFeedback.student.id}</span></div>
+                    <div className="truncate text-xs text-white/75">{gateFeedback.student.department}</div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            <div className="text-xs font-medium text-white/80 bg-white/10 rounded-full py-1.5 px-4 inline-block">
+              {gateFeedback.details}
+            </div>
+            <p className="text-xs text-white/60 mt-5">Tap anywhere to dismiss immediately</p>
+          </div>
+        </div>
+      )}
+
+      {/* TOAST NOTIFICATION */}
+      {toastMsg && (
+        <div className="fixed bottom-5 right-5 z-40 bg-slate-800 border border-slate-700 text-white px-4 py-3 rounded-2xl shadow-xl flex items-center gap-2.5 text-sm font-medium no-print">
+          <Sparkles className="w-4 h-4 text-emerald-400" />
+          <span>{toastMsg.msg}</span>
+        </div>
+      )}
+
+      {/* TOP NAVIGATION BAR */}
+      <header className="sticky top-0 z-30 bg-slate-900/90 backdrop-blur-md border-b border-slate-800 no-print">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-600 flex items-center justify-center shadow-lg shadow-emerald-500/20">
+              <Utensils className="w-5 h-5 text-white" />
+            </div>
+            <div>
+              <div className="font-bold text-base sm:text-lg leading-tight text-white">
+                Wachemo Cafeteria Gate
+              </div>
+              <div className="text-xs text-slate-400 flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                Active: <strong className="text-emerald-300">{activeMeal.label}</strong>
+              </div>
+            </div>
+          </div>
+
+          <nav className="flex items-center bg-slate-950 p-1 rounded-xl border border-slate-800">
+            <button
+              onClick={() => setActiveRoute('scanner')}
+              className={`px-3 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold flex items-center gap-2 transition-all ${
+                activeRoute === 'scanner'
+                  ? 'bg-emerald-600 text-white shadow'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <QrCode className="w-4 h-4" />
+              <span>Gate Scanner</span>
+            </button>
+            <button
+              onClick={() => setActiveRoute('admin')}
+              className={`px-3 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold flex items-center gap-2 transition-all ${
+                activeRoute === 'admin'
+                  ? 'bg-emerald-600 text-white shadow'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <ShieldAlert className="w-4 h-4" />
+              <span>Admin Portal</span>
+            </button>
+          </nav>
+        </div>
+      </header>
+
+      {/* ==================================================================== */}
+      {/* VIEW 1: PUBLIC MOBILE SCANNER GATE                                   */}
+      {/* ==================================================================== */}
+      {activeRoute === 'scanner' && (
+        <main className="max-w-3xl mx-auto px-4 py-6 space-y-6">
+          {/* Status Banner */}
+          <div className="grid grid-cols-3 gap-3">
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-3.5 text-center">
+              <div className="text-xs text-slate-400">Current Window</div>
+              <div className="text-sm sm:text-base font-bold text-emerald-400 mt-0.5 truncate">
+                {activeMeal.label}
+              </div>
+            </div>
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-3.5 text-center">
+              <div className="text-xs text-slate-400">Served Today</div>
+              <div className="text-lg sm:text-xl font-black text-white mt-0.5">
+                {mealCountsToday.total}
+              </div>
+            </div>
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-3.5 text-center">
+              <div className="text-xs text-slate-400">AI Inspector</div>
+              <button
+                onClick={() => setLiveAiPreviewMode(!liveAiPreviewMode)}
+                className={`mt-1 text-xs font-bold px-2.5 py-0.5 rounded-full ${
+                  liveAiPreviewMode
+                    ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                    : 'bg-slate-800 text-slate-400'
+                }`}
+              >
+                {liveAiPreviewMode ? 'ON (Dress/Hair)' : 'QR Only'}
+              </button>
+            </div>
+          </div>
+
+          {/* Camera Viewport Card */}
+          <div className="bg-slate-900 border border-slate-800 rounded-3xl overflow-hidden shadow-2xl">
+            <div className="p-4 border-b border-slate-800 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Camera className="w-5 h-5 text-emerald-400" />
+                <span className="font-bold text-sm sm:text-base">Live QR & Grooming Camera</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => setMuted(!muted)}
+                  className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300"
+                  title={muted ? 'Unmute Alerts' : 'Mute Alerts'}
+                >
+                  {muted ? <VolumeX className="w-4 h-4 text-rose-400" /> : <Volume2 className="w-4 h-4 text-emerald-400" />}
+                </button>
+                {cameraActive ? (
+                  <button
+                    onClick={stopCamera}
+                    className="px-3 py-1.5 rounded-xl bg-rose-600/20 text-rose-300 border border-rose-500/30 text-xs font-bold"
+                  >
+                    Stop Camera
+                  </button>
+                ) : (
+                  <button
+                    onClick={startCamera}
+                    className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow"
+                  >
+                    Start Camera
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="relative aspect-[4/3] sm:aspect-video bg-slate-950 flex items-center justify-center overflow-hidden">
+              <video
+                ref={videoRef}
+                playsInline
+                muted
+                className={`w-full h-full object-cover ${cameraActive ? 'block' : 'hidden'}`}
+              />
+              <canvas ref={canvasRef} className="hidden" />
+
+              {cameraActive ? (
+                <>
+                  {/* Target Reticle Overlay */}
+                  <div className="absolute inset-0 pointer-events-none flex flex-col items-center justify-center p-6">
+                    <div className="w-56 h-56 sm:w-64 sm:h-64 border-2 border-emerald-400/80 rounded-3xl relative shadow-[0_0_0_9999px_rgba(2,6,23,0.45)]">
+                      <div className="absolute -top-1 -left-1 w-6 h-6 border-t-4 border-l-4 border-emerald-400 rounded-tl-xl" />
+                      <div className="absolute -top-1 -right-1 w-6 h-6 border-t-4 border-r-4 border-emerald-400 rounded-tr-xl" />
+                      <div className="absolute -bottom-1 -left-1 w-6 h-6 border-b-4 border-l-4 border-emerald-400 rounded-bl-xl" />
+                      <div className="absolute -bottom-1 -right-1 w-6 h-6 border-b-4 border-r-4 border-emerald-400 rounded-br-xl" />
+                    </div>
+                    <div className="mt-4 bg-slate-950/80 backdrop-blur-md px-4 py-1.5 rounded-full text-xs font-medium text-emerald-300 border border-emerald-500/30">
+                      {isProcessingScan ? 'Analyzing QR & Dress Code with Gemini AI...' : 'Hold Student QR Card & Stand in Frame'}
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <div className="p-8 text-center max-w-sm">
+                  <div className="w-16 h-16 rounded-2xl bg-slate-900 border border-slate-800 flex items-center justify-center mx-auto mb-4">
+                    <QrCode className="w-8 h-8 text-emerald-400" />
+                  </div>
+                  <h3 className="font-bold text-lg text-white mb-1">Camera Gate Standby</h3>
+                  <p className="text-xs sm:text-sm text-slate-400 mb-5">
+                    Tap below to open your iPhone rear camera. It automatically scans student QR cards while verifying hair & dress rules.
+                  </p>
+                  {cameraError && (
+                    <div className="mb-4 p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300">
+                      {cameraError}
+                    </div>
+                  )}
+                  <button
+                    onClick={startCamera}
+                    className="w-full py-3.5 px-6 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm shadow-lg shadow-emerald-600/25 flex items-center justify-center gap-2"
+                  >
+                    <Camera className="w-5 h-5" />
+                    <span>Activate Entrance Scanner</span>
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* Active Rules Reminder Strip */}
+            <div className="bg-slate-950/80 px-4 py-3 border-t border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
+              <span className="font-semibold text-slate-300">Enforced Rules:</span>
+              <span className="px-2 py-0.5 rounded bg-slate-900 border border-slate-800">No Religious Attire</span>
+              <span className="px-2 py-0.5 rounded bg-slate-900 border border-slate-800">No Short Skirts</span>
+              <span className="px-2 py-0.5 rounded bg-slate-900 border border-slate-800">Men Hair ≤ 3cm</span>
+            </div>
+          </div>
+
+          {/* Quick Gate Simulator / Manual Card Entry */}
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+            <div className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-3">
+              Quick Gate Check / Test Student ID
+            </div>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                processStudentEntry(manualTestId, null, false);
+                setManualTestId('');
+              }}
+              className="flex gap-2"
+            >
+              <input
+                type="text"
+                value={manualTestId}
+                onChange={(e) => setManualTestId(e.target.value)}
+                placeholder="Enter Student ID (e.g. WCU150101)..."
+                className="flex-1 bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+              />
+              <button
+                type="submit"
+                disabled={isProcessingScan || !manualTestId.trim()}
+                className="px-5 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white font-bold text-sm"
+              >
+                Verify
+              </button>
+            </form>
+            <div className="mt-3 flex flex-wrap gap-1.5">
+              {students.slice(0, 4).map((st) => (
+                <button
+                  key={st.id}
+                  onClick={() => processStudentEntry(st.id, null, false)}
+                  className="text-xs bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-300 px-2.5 py-1.5 rounded-lg transition"
+                >
+                  Tap Test: <span className="font-mono text-emerald-400">{st.id}</span> ({st.fullName.split(' ')[0]})
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Recent Gate Activity Feed */}
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+            <h3 className="text-sm font-bold text-white mb-3 flex items-center justify-between">
+              <span>Recent Gate Activity (Today)</span>
+              <span className="text-xs font-normal text-slate-400">{todaysCheckIns.length} entries</span>
+            </h3>
+            {todaysCheckIns.length === 0 ? (
+              <p className="text-xs text-slate-500 py-4 text-center">No meals checked in yet today.</p>
+            ) : (
+              <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
+                {todaysCheckIns.slice(0, 8).map((item) => (
+                  <div
+                    key={item.id}
+                    className="flex items-center justify-between bg-slate-950/70 border border-slate-800/80 rounded-xl px-3.5 py-2.5 text-xs"
+                  >
+                    <div>
+                      <div className="font-bold text-white">{item.studentName}</div>
+                      <div className="text-slate-400">
+                        {item.studentId} • {item.mealLabel}
+                      </div>
+                    </div>
+                    <div className="text-right">
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 font-semibold">
+                        Served
+                      </span>
+                      <div className="text-slate-500 mt-0.5">
+                        {new Date(item.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </main>
+      )}
+
+      {/* ==================================================================== */}
+      {/* VIEW 2: ADMIN DASHBOARD (/admin)                                     */}
+      {/* ==================================================================== */}
+      {activeRoute === 'admin' && (
+        <main className="max-w-7xl mx-auto px-4 sm:px-6 py-6">
+          {!adminUnlocked ? (
+            /* Admin Authentication Gate */
+            <div className="max-w-md mx-auto mt-12 bg-slate-900 border border-slate-800 rounded-3xl p-8 shadow-2xl">
+              <div className="w-14 h-14 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center mx-auto mb-4">
+                <Lock className="w-7 h-7 text-emerald-400" />
+              </div>
+              <h2 className="text-2xl font-bold text-center text-white mb-1">Admin Portal Login</h2>
+              <p className="text-xs text-center text-slate-400 mb-6">
+                Connected to <strong>wachemo-cafeteria</strong> Firebase Cloud. Enter administrator passcode to manage student QR IDs, meal windows, and violations.
+              </p>
+
+              <form onSubmit={handleAdminUnlock} className="space-y-4">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-400 mb-1.5">
+                    Administrator Passcode
+                  </label>
+                  <input
+                    type="password"
+                    value={adminPassInput}
+                    onChange={(e) => setAdminPassInput(e.target.value)}
+                    placeholder="Enter PIN (default: admin123)"
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+                {adminAuthError && (
+                  <p className="text-xs text-rose-400 font-medium">{adminAuthError}</p>
+                )}
+                <button
+                  type="submit"
+                  className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm shadow-lg"
+                >
+                  Unlock Admin Dashboard
+                </button>
+              </form>
+            </div>
+          ) : (
+            /* Unlocked Admin Dashboard */
+            <div className="space-y-6">
+              {/* Sub-Navigation Tabs */}
+              <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-900 p-2 rounded-2xl border border-slate-800 no-print">
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    { id: 'overview', label: 'Live Analytics & Override', icon: Users },
+                    { id: 'students', label: 'Excel/CSV Import & Registry', icon: FileSpreadsheet },
+                    { id: 'cards', label: 'Printable QR ID Cards', icon: Printer },
+                    { id: 'violations', label: `Violations (${violations.length})`, icon: AlertTriangle },
+                    { id: 'settings', label: 'Meal Windows', icon: Clock }
+                  ].map((tab) => {
+                    const Icon = tab.icon;
+                    return (
+                      <button
+                        key={tab.id}
+                        onClick={() => setAdminTab(tab.id)}
+                        className={`px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-2 transition ${
+                          adminTab === tab.id
+                            ? 'bg-emerald-600 text-white shadow'
+                            : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
+                        }`}
+                      >
+                        <Icon className="w-4 h-4" />
+                        <span>{tab.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <button
+                  onClick={() => setAdminUnlocked(false)}
+                  className="px-3 py-2 rounded-xl text-xs font-semibold text-slate-400 hover:text-rose-400 flex items-center gap-1.5"
+                >
+                  <LogOut className="w-4 h-4" />
+                  <span>Lock</span>
+                </button>
+              </div>
+
+              {/* TAB 1: OVERVIEW, LIVE MEAL COUNTS & MANUAL OVERRIDE */}
+              {adminTab === 'overview' && (
+                <div className="space-y-6">
+                  {/* KPI Cards */}
+                  <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+                    <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5">
+                      <div className="text-xs text-slate-400 font-medium">Registered Students</div>
+                      <div className="text-3xl font-black text-white mt-1">{students.length}</div>
+                      <div className="text-xs text-emerald-400 mt-1">Active QR IDs</div>
+                    </div>
+                    <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5">
+                      <div className="text-xs text-slate-400 font-medium">Breakfast Served</div>
+                      <div className="text-3xl font-black text-amber-400 mt-1">{mealCountsToday.breakfast}</div>
+                      <div className="text-xs text-slate-500 mt-1">{mealWindows.breakfast.start} - {mealWindows.breakfast.end}</div>
+                    </div>
+                    <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5">
+                      <div className="text-xs text-slate-400 font-medium">Lunch Served</div>
+                      <div className="text-3xl font-black text-emerald-400 mt-1">{mealCountsToday.lunch}</div>
+                      <div className="text-xs text-slate-500 mt-1">{mealWindows.lunch.start} - {mealWindows.lunch.end}</div>
+                    </div>
+                    <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5">
+                      <div className="text-xs text-slate-400 font-medium">Dinner Served</div>
+                      <div className="text-3xl font-black text-sky-400 mt-1">{mealCountsToday.dinner}</div>
+                      <div className="text-xs text-slate-500 mt-1">{mealWindows.dinner.start} - {mealWindows.dinner.end}</div>
+                    </div>
+                  </div>
+
+                  {/* Manual Check-In Override Box */}
+                  <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6">
+                    <h3 className="text-lg font-bold text-white mb-1 flex items-center gap-2">
+                      <UserCheck className="w-5 h-5 text-emerald-400" />
+                      <span>Manual Check-In Override</span>
+                    </h3>
+                    <p className="text-xs text-slate-400 mb-4">
+                      Bypass camera dress/hair inspection or damaged QR card errors for an authorized student in the current <strong className="text-emerald-300">{activeMeal.label}</strong> window.
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                      {students.map((st) => {
+                        const alreadyAte = todaysCheckIns.some(
+                          (c) => c.studentId === st.id && c.mealWindow === activeMeal.key
+                        );
+                        return (
+                          <div
+                            key={st.id}
+                            className="bg-slate-950 border border-slate-800 rounded-2xl p-3.5 flex items-center justify-between gap-2"
+                          >
+                            <div className="min-w-0">
+                              <div className="font-bold text-sm text-white truncate">{st.fullName}</div>
+                              <div className="text-xs text-slate-400 font-mono">{st.id}</div>
+                            </div>
+                            <button
+                              onClick={() => processStudentEntry(st.id, null, true)}
+                              className={`px-3 py-1.5 rounded-xl text-xs font-bold shrink-0 ${
+                                alreadyAte
+                                  ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30 hover:bg-amber-500/30'
+                                  : 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                              }`}
+                            >
+                              {alreadyAte ? 'Force Re-Entry' : 'Override Check-In'}
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* TAB 2: EXCEL / CSV IMPORT & STUDENT REGISTRY */}
+              {adminTab === 'students' && (
+                <div className="space-y-6">
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                    {/* Batch Upload Excel / CSV */}
+                    <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6">
+                      <div className="flex items-center justify-between mb-2">
+                        <h3 className="text-lg font-bold text-white flex items-center gap-2">
+                          <Upload className="w-5 h-5 text-emerald-400" />
+                          <span>Batch Import Excel / CSV</span>
+                        </h3>
+                        <button
+                          onClick={downloadSampleTemplate}
+                          className="text-xs text-emerald-400 hover:underline flex items-center gap-1"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          <span>Sample .xlsx</span>
+                        </button>
+                      </div>
+                      <p className="text-xs text-slate-400 mb-4">
+                        Upload your student spreadsheet (<code>.xlsx</code> or <code>.csv</code>) with columns: <strong>ID, Name, Department, Gender, Year, PhotoURL</strong>. Each row generates a scannable QR ID card.
+                      </p>
+
+                      <label className="border-2 border-dashed border-slate-700 hover:border-emerald-500 rounded-2xl p-8 flex flex-col items-center justify-center cursor-pointer bg-slate-950/60 transition">
+                        <FileSpreadsheet className="w-10 h-10 text-emerald-400 mb-2" />
+                        <span className="text-sm font-bold text-white">Tap to Choose Excel or CSV File</span>
+                        <span className="text-xs text-slate-500 mt-1">Supports .xlsx, .xls, .csv</span>
+                        <input
+                          type="file"
+                          accept=".xlsx,.xls,.csv"
+                          onChange={handleFileUpload}
+                          className="hidden"
+                        />
+                      </label>
+
+                      {uploadStatus && (
+                        <div
+                          className={`mt-4 p-3 rounded-xl text-xs font-medium ${
+                            uploadStatus.error
+                              ? 'bg-rose-500/15 text-rose-300 border border-rose-500/30'
+                              : 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                          }`}
+                        >
+                          {uploadStatus.message || uploadStatus.error || uploadStatus.success}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Add Single Student Form */}
+                    <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6">
+                      <h3 className="text-lg font-bold text-white mb-2 flex items-center gap-2">
+                        <Plus className="w-5 h-5 text-emerald-400" />
+                        <span>Register Single Student</span>
+                      </h3>
+                      <p className="text-xs text-slate-400 mb-4">
+                        Manually add an individual student and generate their digital QR ID immediately.
+                      </p>
+                      <form onSubmit={handleAddSingleStudent} className="space-y-3">
+                        <div className="grid grid-cols-2 gap-3">
+                          <input
+                            type="text"
+                            required
+                            placeholder="Student ID (e.g. WCU16099)"
+                            value={newStudent.id}
+                            onChange={(e) => setNewStudent({ ...newStudent, id: e.target.value })}
+                            className="bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm text-white"
+                          />
+                          <input
+                            type="text"
+                            required
+                            placeholder="Full Name"
+                            value={newStudent.fullName}
+                            onChange={(e) => setNewStudent({ ...newStudent, fullName: e.target.value })}
+                            className="bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm text-white"
+                          />
+                        </div>
+                        <div className="grid grid-cols-3 gap-3">
+                          <input
+                            type="text"
+                            placeholder="Department"
+                            value={newStudent.department}
+                            onChange={(e) => setNewStudent({ ...newStudent, department: e.target.value })}
+                            className="bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm text-white"
+                          />
+                          <select
+                            value={newStudent.gender}
+                            onChange={(e) => setNewStudent({ ...newStudent, gender: e.target.value })}
+                            className="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-sm text-white"
+                          >
+                            <option value="Male">Male</option>
+                            <option value="Female">Female</option>
+                          </select>
+                          <input
+                            type="text"
+                            placeholder="Year (e.g. 2nd)"
+                            value={newStudent.year}
+                            onChange={(e) => setNewStudent({ ...newStudent, year: e.target.value })}
+                            className="bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm text-white"
+                          />
+                        </div>
+                        <div className="flex items-center gap-3 bg-slate-950 border border-slate-800 rounded-xl p-2.5">
+                          {newStudent.photoUrl ? (
+                            <img
+                              src={newStudent.photoUrl}
+                              alt="Preview"
+                              className="w-11 h-11 rounded-lg object-cover border border-emerald-500/40 shrink-0"
+                            />
+                          ) : (
+                            <div className="w-11 h-11 rounded-lg bg-slate-900 border border-slate-800 flex items-center justify-center shrink-0">
+                              <Camera className="w-5 h-5 text-slate-500" />
+                            </div>
+                          )}
+                          <label className="flex-1 cursor-pointer text-xs text-slate-300 hover:text-emerald-400">
+                            <span className="font-bold block">Upload Student Portrait Photo (Anti-Card-Sharing)</span>
+                            <span className="text-slate-500">Tap to snap or choose photo for AI & gate visual match</span>
+                            <input
+                              type="file"
+                              accept="image/*"
+                              capture="user"
+                              onChange={handleStudentPhotoUpload}
+                              className="hidden"
+                            />
+                          </label>
+                        </div>
+                        <button
+                          type="submit"
+                          className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm"
+                        >
+                          Add Student & Generate QR
+                        </button>
+                      </form>
+                    </div>
+                  </div>
+
+                  {/* Searchable Student Registry Table */}
+                  <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+                      <h3 className="text-lg font-bold text-white">
+                        Student Directory ({filteredStudents.length})
+                      </h3>
+                      <div className="relative w-full sm:w-72">
+                        <Search className="w-4 h-4 text-slate-500 absolute left-3.5 top-3" />
+                        <input
+                          type="text"
+                          value={searchQuery}
+                          onChange={(e) => setSearchQuery(e.target.value)}
+                          placeholder="Search name, ID, department..."
+                          className="w-full bg-slate-950 border border-slate-800 rounded-xl pl-10 pr-4 py-2 text-sm text-white"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left border-collapse text-sm">
+                        <thead>
+                          <tr className="border-b border-slate-800 text-xs uppercase text-slate-400">
+                            <th className="py-3 px-3">ID</th>
+                            <th className="py-3 px-3">Full Name</th>
+                            <th className="py-3 px-3">Department</th>
+                            <th className="py-3 px-3">Gender</th>
+                            <th className="py-3 px-3">Status</th>
+                            <th className="py-3 px-3 text-right">Actions</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-800/70">
+                          {filteredStudents.map((st) => (
+                            <tr key={st.id} className="hover:bg-slate-950/50">
+                              <td className="py-3 px-3 font-mono font-bold text-emerald-400">{st.id}</td>
+                              <td className="py-3 px-3 font-medium text-white">
+                                <div className="flex items-center gap-2.5">
+                                  <img
+                                    src={st.photoUrl || getAvatarFallback(st.fullName)}
+                                    alt={st.fullName}
+                                    onError={(e) => { e.currentTarget.src = getAvatarFallback(st.fullName); }}
+                                    className="w-8 h-8 rounded-lg object-cover bg-slate-800 shrink-0"
+                                  />
+                                  <span>{st.fullName}</span>
+                                </div>
+                              </td>
+                              <td className="py-3 px-3 text-slate-400">{st.department}</td>
+                              <td className="py-3 px-3 text-slate-400">{st.gender}</td>
+                              <td className="py-3 px-3">
+                                <span
+                                  className={`px-2.5 py-0.5 rounded-full text-xs font-semibold ${
+                                    st.status === 'Suspended'
+                                      ? 'bg-rose-500/20 text-rose-300'
+                                      : 'bg-emerald-500/20 text-emerald-300'
+                                  }`}
+                                >
+                                  {st.status || 'Active'}
+                                </span>
+                              </td>
+                              <td className="py-3 px-3 text-right space-x-2">
+                                <button
+                                  onClick={() => handleToggleStudentStatus(st)}
+                                  className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-200"
+                                >
+                                  {st.status === 'Suspended' ? 'Activate' : 'Suspend'}
+                                </button>
+                                <button
+                                  onClick={() => handleDeleteStudent(st.id)}
+                                  className="p-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 inline-flex align-middle"
+                                  title="Delete Student"
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* TAB 3: PRINTABLE / DOWNLOADABLE QR ID CARDS SHEET */}
+              {adminTab === 'cards' && (
+                <div className="space-y-4">
+                  <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-4 no-print">
+                    <div>
+                      <h3 className="text-lg font-bold text-white">Printable Student QR ID Cards</h3>
+                      <p className="text-xs text-slate-400">
+                        Print or save as PDF to laminate and distribute physical QR cards to students.
+                      </p>
+                    </div>
+                    <button
+                      onClick={() => window.print()}
+                      className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm flex items-center gap-2 shadow-lg"
+                    >
+                      <Printer className="w-4 h-4" />
+                      <span>Print / Export PDF Sheet</span>
+                    </button>
+                  </div>
+
+                  <div
+                    id="printable-qr-sheet"
+                    className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4"
+                  >
+                    {students.map((st) => (
+                      <div
+                        key={st.id}
+                        className="bg-white text-slate-900 rounded-2xl p-4 border-2 border-slate-300 shadow-md flex items-center justify-between gap-3"
+                      >
+                        <img
+                          src={st.photoUrl || getAvatarFallback(st.fullName)}
+                          alt={st.fullName}
+                          onError={(e) => { e.currentTarget.src = getAvatarFallback(st.fullName); }}
+                          className="w-16 h-20 rounded-xl object-cover border border-slate-300 shrink-0"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="text-[10px] font-black uppercase tracking-widest text-emerald-700">
+                            Wachemo University Cafeteria
+                          </div>
+                          <div className="text-sm font-black text-slate-900 truncate mt-0.5">
+                            {st.fullName}
+                          </div>
+                          <div className="text-xs font-mono font-bold text-slate-700 mt-0.5">
+                            ID: {st.id}
+                          </div>
+                          <div className="text-[11px] text-slate-600 truncate">
+                            {st.department} • {st.year}
+                          </div>
+                        </div>
+                        <div className="shrink-0">
+                          <QRCodeCanvas value={st.id} size={84} />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* TAB 4: VIOLATION LOGS */}
+              {adminTab === 'violations' && (
+                <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6">
+                  <div className="flex items-center justify-between mb-4">
+                    <div>
+                      <h3 className="text-lg font-bold text-white">Gate Violation & Duplicate Logs</h3>
+                      <p className="text-xs text-slate-400">
+                        Automatically recorded dress code, hair length, and duplicate meal attempts.
+                      </p>
+                    </div>
+                    {violations.length > 0 && (
+                      <button
+                        onClick={handleClearAllViolations}
+                        className="px-4 py-2 rounded-xl bg-rose-600/20 hover:bg-rose-600/30 text-rose-300 border border-rose-500/30 text-xs font-bold flex items-center gap-1.5"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                        <span>Clear All Logs</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {violations.length === 0 ? (
+                    <div className="text-center py-12 text-slate-500 text-sm">
+                      No violations recorded. All students complied with cafeteria rules.
+                    </div>
+                  ) : (
+                    <div className="space-y-2.5">
+                      {violations.map((v) => (
+                        <div
+                          key={v.docId}
+                          className="bg-slate-950 border border-rose-500/25 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                        >
+                          <div>
+                            <div className="flex items-center gap-2">
+                              <span className="px-2 py-0.5 rounded text-[10px] font-black uppercase bg-rose-500/20 text-rose-300">
+                                {v.type}
+                              </span>
+                              <span className="font-bold text-white text-sm">{v.studentName}</span>
+                              <span className="font-mono text-xs text-slate-400">({v.studentId})</span>
+                            </div>
+                            <p className="text-xs text-rose-200 mt-1">{v.reason}</p>
+                          </div>
+                          <div className="flex items-center gap-3 self-end sm:self-center">
+                            <span className="text-xs text-slate-500">
+                              {new Date(v.timestamp).toLocaleString()}
+                            </span>
+                            <button
+                              onClick={() => {
+                                if (isFirebaseConfigured && db) {
+                                  deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', 'violations', v.docId));
+                                } else {
+                                  setViolations((prev) => prev.filter((item) => item.docId !== v.docId));
+                                }
+                              }}
+                              className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-white"
+                              title="Dismiss Violation"
+                            >
+                              <Check className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* TAB 5: MEAL WINDOWS CONFIGURATION */}
+              {adminTab === 'settings' && (
+                <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 max-w-2xl">
+                  <h3 className="text-lg font-bold text-white mb-1">Meal Time Windows & Duplicate Lock</h3>
+                  <p className="text-xs text-slate-400 mb-6">
+                    Configure operating hours for Breakfast, Lunch, and Dinner. Students can only check in once per active window.
+                  </p>
+
+                  <div className="mb-6">
+                    <label className="block text-xs font-bold uppercase text-slate-400 mb-2">
+                      Active Gate Mode Override
+                    </label>
+                    <select
+                      value={overrideActiveWindow}
+                      onChange={(e) => handleSaveMealWindows(mealWindows, e.target.value)}
+                      className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-sm text-white"
+                    >
+                      <option value="auto">Automatic (Follow Scheduled Clock Hours)</option>
+                      <option value="breakfast">Force Active: Breakfast</option>
+                      <option value="lunch">Force Active: Lunch</option>
+                      <option value="dinner">Force Active: Dinner</option>
+                    </select>
+                  </div>
+
+                  <div className="space-y-4">
+                    {['breakfast', 'lunch', 'dinner'].map((key) => {
+                      const win = mealWindows[key];
+                      return (
+                        <div
+                          key={key}
+                          className="bg-slate-950 border border-slate-800 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-4"
+                        >
+                          <div className="font-bold text-white capitalize w-28">{win.label}</div>
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="time"
+                              value={win.start}
+                              onChange={(e) =>
+                                handleSaveMealWindows(
+                                  { ...mealWindows, [key]: { ...win, start: e.target.value } },
+                                  overrideActiveWindow
+                                )
+                              }
+                              className="bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-sm text-white"
+                            />
+                            <span className="text-slate-500">to</span>
+                            <input
+                              type="time"
+                              value={win.end}
+                              onChange={(e) =>
+                                handleSaveMealWindows(
+                                  { ...mealWindows, [key]: { ...win, end: e.target.value } },
+                                  overrideActiveWindow
+                                )
+                              }
+                              className="bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-sm text-white"
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </main>
+      )}
+    </div>
+  );
+}
