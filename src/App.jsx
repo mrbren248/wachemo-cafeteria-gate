@@ -36,7 +36,6 @@ import {
   FileSpreadsheet, 
   Download, 
   Sparkles, 
-  Utensils, 
   Plus, 
   LogOut,
   Check,
@@ -84,6 +83,39 @@ const SAMPLE_STUDENTS = [
   { id: 'WCU150105', fullName: 'Bereket Alemu', department: 'Electrical Engineering', gender: 'Male', year: '1st', status: 'Active', photoUrl: '' },
   { id: 'WCU150106', fullName: 'Selamawit Bekele', department: 'Accounting & Finance', gender: 'Female', year: '2nd', status: 'Active', photoUrl: '' }
 ];
+
+// Custom Wachemo University Main Gate Archway SVG Emblem
+const WachemoGateLogo = ({ className = 'w-11 h-11' }) => (
+  <svg
+    viewBox="0 0 64 64"
+    fill="none"
+    xmlns="http://www.w3.org/2000/svg"
+    className={className}
+    aria-label="Wachemo University Gate Logo"
+  >
+    <defs>
+      <linearGradient id="wcuGateBg" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+        <stop offset="0%" stopColor="#059669" />
+        <stop offset="100%" stopColor="#0f766e" />
+      </linearGradient>
+    </defs>
+    <rect width="64" height="64" rx="16" fill="url(#wcuGateBg)" />
+    <rect x="2.5" y="2.5" width="59" height="59" rx="13.5" stroke="#ffffff" strokeOpacity="0.22" strokeWidth="1.5" />
+    {/* Crown / Pediment of Wachemo University Main Gate */}
+    <path d="M12 20L32 10L52 20H12Z" fill="#FBBF24" />
+    <rect x="10" y="20" width="44" height="4" rx="1.5" fill="#ffffff" />
+    {/* Left & Right Monumental Gate Pillars */}
+    <rect x="13" y="24" width="7" height="27" rx="1.5" fill="#ffffff" />
+    <rect x="44" y="24" width="7" height="27" rx="1.5" fill="#ffffff" />
+    {/* Central Triumphal Archway */}
+    <path
+      d="M22 51V35C22 29.477 26.477 25 32 25C37.523 25 42 29.477 42 35V51H36V36C36 33.791 34.209 32 32 32C29.791 32 28 33.791 28 36V51H22Z"
+      fill="#ffffff"
+    />
+    {/* Gate Base Steps */}
+    <rect x="9" y="51" width="46" height="3.5" rx="1.5" fill="#FBBF24" />
+  </svg>
+);
 
 function getTodayKey() {
   const now = new Date();
@@ -325,7 +357,6 @@ Respond ONLY with valid JSON matching this exact schema:
 
       const errData = await response.json().catch(() => ({}));
       lastApiMsg = errData?.error?.message || `HTTP ${response.status}`;
-      // Only try fallback model if model is not found / deprecated (404 or 400)
       if (response.status !== 404 && response.status !== 400) {
         throw new Error(lastApiMsg);
       }
@@ -735,11 +766,14 @@ export default function App() {
     if (overrideActiveWindow !== 'auto' && mealWindows[overrideActiveWindow]) {
       return {
         key: overrideActiveWindow,
-        label: mealWindows[overrideActiveWindow].label
+        label: mealWindows[overrideActiveWindow].label,
+        shortLabel: mealWindows[overrideActiveWindow].label
       };
     }
     const autoWin = getCurrentMealWindow(mealWindows);
-    return autoWin || { key: 'closed', label: 'Cafeteria Closed (Outside Hours)' };
+    return autoWin
+      ? { ...autoWin, shortLabel: autoWin.label }
+      : { key: 'closed', label: 'Cafeteria Closed (Outside Hours)', shortLabel: 'Closed' };
   }, [overrideActiveWindow, mealWindows]);
 
   const todayKey = getTodayKey();
@@ -1646,46 +1680,56 @@ export default function App() {
         </div>
       )}
 
-      {/* TOP NAVIGATION BAR */}
-      <header className="sticky top-0 z-30 bg-slate-900/90 backdrop-blur-md border-b border-slate-800 no-print">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-600 flex items-center justify-center shadow-lg shadow-emerald-500/20">
-              <Utensils className="w-5 h-5 text-white" />
-            </div>
-            <div>
-              <div className="font-bold text-base sm:text-lg leading-tight text-white">
-                Wachemo Cafeteria Gate
+      {/* TOP NAVIGATION BAR (CLEAN MOBILE-FIRST WACHEMO GATE HEADER) */}
+      <header className="sticky top-0 z-30 bg-slate-900/95 backdrop-blur-md border-b border-slate-800 no-print">
+        <div className="max-w-7xl mx-auto px-3.5 sm:px-6 py-2.5 flex items-center justify-between gap-2">
+          {/* Left Brand: Wachemo University Gate Emblem + Crisp Non-Wrapping Title */}
+          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+            <WachemoGateLogo className="w-10 h-10 sm:w-11 sm:h-11 shrink-0 shadow-lg shadow-emerald-500/20 rounded-2xl" />
+            <div className="min-w-0">
+              <div className="font-extrabold text-sm sm:text-base leading-tight text-white truncate">
+                Wachemo Gate
               </div>
-              <div className="text-xs text-slate-400 flex items-center gap-1.5">
-                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                Active: <strong className="text-emerald-300">{activeMeal.label}</strong>
+              <div className="mt-0.5 flex items-center gap-1.5">
+                <span
+                  className={`w-2 h-2 rounded-full shrink-0 ${
+                    activeMeal.key === 'closed' ? 'bg-amber-400' : 'bg-emerald-400 animate-pulse'
+                  }`}
+                />
+                <span
+                  className={`text-[11px] font-bold truncate ${
+                    activeMeal.key === 'closed' ? 'text-amber-300' : 'text-emerald-300'
+                  }`}
+                >
+                  {activeMeal.shortLabel}
+                </span>
               </div>
             </div>
           </div>
 
-          <nav className="flex items-center bg-slate-950 p-1 rounded-xl border border-slate-800">
+          {/* Right Navigation Segmented Control */}
+          <nav className="flex items-center bg-slate-950 p-1 rounded-xl border border-slate-800 shrink-0">
             <button
               onClick={() => setActiveRoute('scanner')}
-              className={`px-3 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold flex items-center gap-2 transition-all ${
+              className={`px-2.5 sm:px-3.5 py-2 rounded-lg text-xs font-bold flex items-center gap-1.5 whitespace-nowrap transition-all ${
                 activeRoute === 'scanner'
                   ? 'bg-emerald-600 text-white shadow'
                   : 'text-slate-400 hover:text-white'
               }`}
             >
-              <QrCode className="w-4 h-4" />
-              <span>Gate Scanner</span>
+              <QrCode className="w-3.5 h-3.5 shrink-0" />
+              <span>Scanner</span>
             </button>
             <button
               onClick={() => setActiveRoute('admin')}
-              className={`px-3 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold flex items-center gap-2 transition-all ${
+              className={`px-2.5 sm:px-3.5 py-2 rounded-lg text-xs font-bold flex items-center gap-1.5 whitespace-nowrap transition-all ${
                 activeRoute === 'admin'
                   ? 'bg-emerald-600 text-white shadow'
                   : 'text-slate-400 hover:text-white'
               }`}
             >
-              <ShieldAlert className="w-4 h-4" />
-              <span>Admin Portal</span>
+              <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+              <span>Admin</span>
             </button>
           </nav>
         </div>
@@ -1697,30 +1741,34 @@ export default function App() {
       {activeRoute === 'scanner' && (
         <main className="max-w-3xl mx-auto px-4 py-6 space-y-6">
           {/* Status Banner */}
-          <div className="grid grid-cols-3 gap-3">
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-3.5 text-center">
-              <div className="text-xs text-slate-400">Current Window</div>
-              <div className="text-sm sm:text-base font-bold text-emerald-400 mt-0.5 truncate">
-                {activeMeal.label}
+          <div className="grid grid-cols-3 gap-2.5">
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-3 text-center flex flex-col justify-center">
+              <div className="text-[11px] text-slate-400">Meal Window</div>
+              <div
+                className={`text-xs sm:text-sm font-extrabold mt-0.5 truncate ${
+                  activeMeal.key === 'closed' ? 'text-amber-400' : 'text-emerald-400'
+                }`}
+              >
+                {activeMeal.shortLabel}
               </div>
             </div>
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-3.5 text-center">
-              <div className="text-xs text-slate-400">Served Today</div>
-              <div className="text-lg sm:text-xl font-black text-white mt-0.5">
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-3 text-center flex flex-col justify-center">
+              <div className="text-[11px] text-slate-400">Served Today</div>
+              <div className="text-lg sm:text-xl font-black text-white mt-0.5 leading-tight">
                 {mealCountsToday.total}
               </div>
             </div>
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-3.5 text-center">
-              <div className="text-xs text-slate-400">AI Inspector</div>
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-3 text-center flex flex-col justify-center">
+              <div className="text-[11px] text-slate-400">AI Inspector</div>
               <button
                 onClick={() => setLiveAiPreviewMode(!liveAiPreviewMode)}
-                className={`mt-1 text-xs font-bold px-2.5 py-0.5 rounded-full ${
+                className={`mt-1 text-[11px] font-bold px-2 py-0.5 rounded-full truncate ${
                   liveAiPreviewMode
                     ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
                     : 'bg-slate-800 text-slate-400'
                 }`}
               >
-                {liveAiPreviewMode ? 'ON (Dress/Hair)' : 'QR Only'}
+                {liveAiPreviewMode ? 'ON • Active' : 'QR Only'}
               </button>
             </div>
           </div>
@@ -1920,8 +1968,8 @@ export default function App() {
         <main className="max-w-7xl mx-auto px-4 sm:px-6 py-6">
           {!adminUnlocked ? (
             <div className="max-w-md mx-auto mt-12 bg-slate-900 border border-slate-800 rounded-3xl p-8 shadow-2xl">
-              <div className="w-14 h-14 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center mx-auto mb-4">
-                <Lock className="w-7 h-7 text-emerald-400" />
+              <div className="w-16 h-16 rounded-2xl bg-emerald-500/10 border border-emerald-500/25 flex items-center justify-center mx-auto mb-4">
+                <WachemoGateLogo className="w-12 h-12" />
               </div>
               <h2 className="text-2xl font-bold text-center text-white mb-1">Admin Portal Login</h2>
               <p className="text-xs text-center text-slate-400 mb-6">
