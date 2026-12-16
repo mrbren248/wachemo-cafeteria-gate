@@ -241,12 +241,13 @@ async function extractBase64FromPhotoUrl(photoUrl) {
   return null;
 }
 
-async function analyzeStudentComplianceWithGemini(base64Jpeg, student) {
-  const apiKey = import.meta.env.VITE_GEMINI_API_KEY || '';
+async function analyzeStudentComplianceWithGemini(base64Jpeg, student, overrideApiKey = '') {
+  const rawKey = overrideApiKey || import.meta.env.VITE_GEMINI_API_KEY || '';
+  const apiKey = String(rawKey).replace(/\s+/g, '');
   if (!apiKey) {
     return {
       passed: false,
-      violationReason: 'Gemini API Key missing in Vercel Environment Variables (VITE_GEMINI_API_KEY).'
+      violationReason: 'Gemini API Key missing. Paste your Google AI Studio key in Admin Portal → Meal Windows & Security.'
     };
   }
 
@@ -296,7 +297,10 @@ Respond ONLY with valid JSON matching this exact schema:
       `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
       {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey
+        },
         body: JSON.stringify({
           contents: [{ parts }],
           generationConfig: {
@@ -308,7 +312,9 @@ Respond ONLY with valid JSON matching this exact schema:
     );
 
     if (!response.ok) {
-      throw new Error(`Gemini API HTTP ${response.status}`);
+      const errData = await response.json().catch(() => ({}));
+      const apiMsg = errData?.error?.message || `HTTP ${response.status}`;
+      throw new Error(apiMsg);
     }
     const result = await response.json();
     const rawText = result?.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
@@ -325,7 +331,7 @@ Respond ONLY with valid JSON matching this exact schema:
     console.error('Gemini Vision inspection error:', err);
     return {
       passed: false,
-      violationReason: 'AI Vision network check failed. Ensure LTE/Wi-Fi is active and retry.'
+      violationReason: `AI Vision check failed (${err.message || 'Network/API Key error'}). Check LTE or verify your Gemini API key in Admin Settings.`
     };
   }
 }
@@ -483,12 +489,15 @@ export default function App() {
   const [mealWindows, setMealWindows] = useState(DEFAULT_MEAL_WINDOWS);
   const [overrideActiveWindow, setOverrideActiveWindow] = useState('auto');
   const [storedPinHash, setStoredPinHash] = useState('');
+  const [storedGeminiKey, setStoredGeminiKey] = useState('');
+  const [geminiKeyInput, setGeminiKeyInput] = useState('');
   const [newPinInput, setNewPinInput] = useState('');
   const [confirmPinInput, setConfirmPinInput] = useState('');
   const [dbReady, setDbReady] = useState(false);
 
   // Scanner Gate State
   const [cameraActive, setCameraActive] = useState(false);
+  const [cameraFacingMode, setCameraFacingMode] = useState('environment');
   const [cameraError, setCameraError] = useState('');
   const [muted, setMuted] = useState(false);
   const [isProcessingScan, setIsProcessingScan] = useState(false);
@@ -517,7 +526,7 @@ export default function App() {
     setTimeout(() => setToastMsg(null), 3500);
   };
 
-  // Capture current video frame if camera is active (so Quick Check also inspects dress/hair!)
+  // Capture current video frame resized to 512px max width for fast LTE upload
   const captureCurrentVideoFrameBase64 = () => {
     try {
       if (!cameraActive || !videoRef.current || !canvasRef.current) return null;
@@ -525,10 +534,13 @@ export default function App() {
       if (video.readyState !== video.HAVE_ENOUGH_DATA) return null;
       const canvas = canvasRef.current;
       const ctx = canvas.getContext('2d', { willReadFrequently: true });
-      canvas.width = video.videoWidth || 640;
-      canvas.height = video.videoHeight || 480;
+      const rawW = video.videoWidth || 640;
+      const rawH = video.videoHeight || 480;
+      const scale = Math.min(1, 512 / Math.max(rawW, rawH));
+      canvas.width = Math.round(rawW * scale);
+      canvas.height = Math.round(rawH * scale);
       ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-      const dataUrl = canvas.toDataURL('image/jpeg', 0.72);
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.68);
       return dataUrl.split(',')[1] || null;
     } catch (e) {
       return null;
@@ -676,6 +688,7 @@ export default function App() {
           const data = docSnap.data();
           if (data.windows) setMealWindows(data.windows);
           if (data.overrideActiveWindow) setOverrideActiveWindow(data.overrideActiveWindow);
+          if (data.geminiApiKey) setStoredGeminiKey(String(data.geminiApiKey));
           if (data.adminPinHash) {
             setStoredPinHash(String(data.adminPinHash));
           } else if (data.adminPin) {
@@ -862,7 +875,7 @@ export default function App() {
       }
 
       if (!isManualOverride && activeFrame && liveAiPreviewMode) {
-        const aiResult = await analyzeStudentComplianceWithGemini(activeFrame, student);
+        const aiResult = await analyzeStudentComplianceWithGemini(activeFrame, student, storedGeminiKey);
         if (aiResult && aiResult.passed === false) {
           playTone('error', muted);
           const reasons = [];
@@ -957,12 +970,16 @@ export default function App() {
   // --------------------------------------------------------------------------
   // 5. MOBILE CAMERA & REAL-TIME QR CODE SCANNER LOOP
   // --------------------------------------------------------------------------
-  const startCamera = async () => {
+  const startCamera = async (requestedFacing = cameraFacingMode) => {
     setCameraError('');
     try {
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((track) => track.stop());
+        streamRef.current = null;
+      }
       await loadScript('https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js');
       const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } },
+        video: { facingMode: requestedFacing, width: { ideal: 1280 }, height: { ideal: 720 } },
         audio: false
       });
       streamRef.current = stream;
@@ -970,12 +987,18 @@ export default function App() {
         videoRef.current.srcObject = stream;
         await videoRef.current.play();
       }
+      setCameraFacingMode(requestedFacing);
       setCameraActive(true);
     } catch (err) {
       console.error('Camera start failed:', err);
       setCameraError('Unable to access camera. Please allow camera permissions in Safari/Chrome or use Quick Gate Check below.');
       setCameraActive(false);
     }
+  };
+
+  const toggleCameraFacing = () => {
+    const nextFacing = cameraFacingMode === 'environment' ? 'user' : 'environment';
+    startCamera(nextFacing);
   };
 
   const stopCamera = () => {
@@ -1017,9 +1040,8 @@ export default function App() {
       });
 
       if (qrCode && qrCode.data) {
-        const dataUrl = canvas.toDataURL('image/jpeg', 0.7);
-        const base64Jpeg = dataUrl.split(',')[1];
-        processStudentEntry(qrCode.data, base64Jpeg, false);
+        const compactFrame = captureCurrentVideoFrameBase64() || canvas.toDataURL('image/jpeg', 0.65).split(',')[1];
+        processStudentEntry(qrCode.data, compactFrame, false);
       }
     }, 350);
 
@@ -1333,7 +1355,27 @@ export default function App() {
         { merge: true }
       );
     }
-    showToast('New encrypted Admin PIN saved & active!', 'success');
+    showToast('Encrypted Admin PIN updated!', 'success');
+  };
+
+  const handleSaveGeminiKey = async (e) => {
+    e.preventDefault();
+    if (!adminUnlocked) return;
+    const trimmed = geminiKeyInput.replace(/\s+/g, '');
+    if (trimmed.length < 15) {
+      showToast('Please paste your full Google AI Studio Gemini API Key', 'error');
+      return;
+    }
+    setStoredGeminiKey(trimmed);
+    setGeminiKeyInput('');
+    if (isFirebaseConfigured && db) {
+      await setDoc(
+        doc(db, 'artifacts', appId, 'public', 'data', 'settings', 'mealWindows'),
+        { geminiApiKey: trimmed },
+        { merge: true }
+      );
+    }
+    showToast('Gemini Vision API Key saved & active!', 'success');
   };
 
   // Generate high-res printable PNG sheet & show iOS-compatible modal + download
@@ -1680,15 +1722,23 @@ export default function App() {
                   {muted ? <VolumeX className="w-4 h-4 text-rose-400" /> : <Volume2 className="w-4 h-4 text-emerald-400" />}
                 </button>
                 {cameraActive ? (
-                  <button
-                    onClick={stopCamera}
-                    className="px-3 py-1.5 rounded-xl bg-rose-600/20 text-rose-300 border border-rose-500/30 text-xs font-bold"
-                  >
-                    Stop Camera
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      onClick={toggleCameraFacing}
+                      className="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-bold"
+                    >
+                      Flip Cam
+                    </button>
+                    <button
+                      onClick={stopCamera}
+                      className="px-3 py-1.5 rounded-xl bg-rose-600/20 text-rose-300 border border-rose-500/30 text-xs font-bold"
+                    >
+                      Stop
+                    </button>
+                  </div>
                 ) : (
                   <button
-                    onClick={startCamera}
+                    onClick={() => startCamera()}
                     className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow"
                   >
                     Start Camera
@@ -1697,7 +1747,7 @@ export default function App() {
               </div>
             </div>
 
-            <div className="relative aspect-[4/3] sm:aspect-video bg-slate-950 flex items-center justify-center overflow-hidden">
+            <div className="relative h-[60vh] min-h-[380px] max-h-[540px] w-full bg-slate-950 flex items-center justify-center overflow-hidden">
               <video
                 ref={videoRef}
                 playsInline
@@ -1708,15 +1758,18 @@ export default function App() {
 
               {cameraActive ? (
                 <>
-                  <div className="absolute inset-0 pointer-events-none flex flex-col items-center justify-center p-6">
-                    <div className="w-56 h-56 sm:w-64 sm:h-64 border-2 border-emerald-400/80 rounded-3xl relative shadow-[0_0_0_9999px_rgba(2,6,23,0.45)]">
+                  <div className="absolute inset-0 pointer-events-none flex flex-col items-center justify-between py-6 px-4">
+                    <div className="bg-slate-950/75 backdrop-blur-md px-3.5 py-1 rounded-full text-[11px] font-semibold text-slate-200 border border-white/15">
+                      Align Face + Upper Body &amp; QR Card Inside Frame
+                    </div>
+                    <div className="w-64 h-72 sm:w-72 sm:h-80 border-2 border-emerald-400/80 rounded-3xl relative shadow-[0_0_0_9999px_rgba(2,6,23,0.42)]">
                       <div className="absolute -top-1 -left-1 w-6 h-6 border-t-4 border-l-4 border-emerald-400 rounded-tl-xl" />
                       <div className="absolute -top-1 -right-1 w-6 h-6 border-t-4 border-r-4 border-emerald-400 rounded-tr-xl" />
                       <div className="absolute -bottom-1 -left-1 w-6 h-6 border-b-4 border-l-4 border-emerald-400 rounded-bl-xl" />
                       <div className="absolute -bottom-1 -right-1 w-6 h-6 border-b-4 border-r-4 border-emerald-400 rounded-br-xl" />
                     </div>
-                    <div className="mt-4 bg-slate-950/80 backdrop-blur-md px-4 py-1.5 rounded-full text-xs font-medium text-emerald-300 border border-emerald-500/30">
-                      {isProcessingScan ? 'Analyzing QR & Dress Code with Gemini AI...' : 'Hold Student QR Card & Stand in Frame'}
+                    <div className="bg-slate-950/85 backdrop-blur-md px-4 py-1.5 rounded-full text-xs font-medium text-emerald-300 border border-emerald-500/30">
+                      {isProcessingScan ? 'Analyzing QR, Face & Dress Code...' : 'Ready — Scan QR Card or Tap Test Below'}
                     </div>
                   </div>
                 </>
@@ -1727,7 +1780,7 @@ export default function App() {
                   </div>
                   <h3 className="font-bold text-lg text-white mb-1">Camera Gate Standby</h3>
                   <p className="text-xs sm:text-sm text-slate-400 mb-5">
-                    Tap below to open your iPhone rear camera. It automatically scans student QR cards while verifying hair & dress rules.
+                    Tap below to open your iPhone camera. It automatically scans student QR cards while verifying face, hair &amp; dress rules.
                   </p>
                   {cameraError && (
                     <div className="mb-4 p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300">
@@ -1735,7 +1788,7 @@ export default function App() {
                     </div>
                   )}
                   <button
-                    onClick={startCamera}
+                    onClick={() => startCamera()}
                     className="w-full py-3.5 px-6 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm shadow-lg shadow-emerald-600/25 flex items-center justify-center gap-2"
                   >
                     <Camera className="w-5 h-5" />
@@ -2480,6 +2533,32 @@ export default function App() {
                         className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs sm:text-sm"
                       >
                         Save Encrypted PIN
+                      </button>
+                    </form>
+                  </div>
+
+                  {/* Gemini Vision API Key Configuration */}
+                  <div className="mt-8 pt-6 border-t border-slate-800">
+                    <h4 className="text-base font-bold text-white mb-1 flex items-center gap-2">
+                      <Sparkles className="w-4 h-4 text-emerald-400" />
+                      <span>Gemini Vision API Key (AI Dress &amp; Face Check)</span>
+                    </h4>
+                    <p className="text-xs text-slate-400 mb-3">
+                      Paste your Google AI Studio API Key (e.g., <code>...OvCw</code>) from <strong>aistudio.google.com</strong> so AI dress/hair/face checks work live.
+                    </p>
+                    <form onSubmit={handleSaveGeminiKey} className="flex flex-col sm:flex-row gap-2.5">
+                      <input
+                        type="password"
+                        value={geminiKeyInput}
+                        onChange={(e) => setGeminiKeyInput(e.target.value)}
+                        placeholder={storedGeminiKey ? 'Key Saved •••••••• (Update Key)...' : 'Paste Google AI Studio Gemini API Key'}
+                        className="flex-1 bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-sm text-white focus:outline-none focus:border-emerald-500"
+                      />
+                      <button
+                        type="submit"
+                        className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs sm:text-sm shrink-0"
+                      >
+                        Save API Key
                       </button>
                     </form>
                   </div>
