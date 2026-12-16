@@ -30,7 +30,6 @@ import {
   Trash2, 
   UserCheck, 
   AlertTriangle, 
-  Lock, 
   Volume2, 
   VolumeX, 
   FileSpreadsheet, 
@@ -40,7 +39,9 @@ import {
   LogOut,
   Check,
   X,
-  ShieldCheck
+  ShieldCheck,
+  CalendarDays,
+  BarChart3
 } from 'lucide-react';
 
 // ============================================================================
@@ -79,6 +80,11 @@ const SAMPLE_STUDENTS = [
   { id: 'WCU150101', fullName: 'Abebe Kebede', department: 'Software Engineering', gender: 'Male', year: '3rd', status: 'Active', photoUrl: '' },
   { id: 'WCU150102', fullName: 'Tigist Hailemariam', department: 'Computer Science', gender: 'Female', year: '2nd', status: 'Active', photoUrl: '' },
   { id: 'WCU150103', fullName: 'Dawit Tadesse', department: 'Civil Engineering', gender: 'Male', year: '4th', status: 'Active', photoUrl: '' },
+  { id: 'WCU150104', fullName: 'Meron Girma', department: 'Medicine', gender: 'Female', year: '3rd', status: 'Active', photoUrl: '' },
+  { id: 'WCU150105', fullName: 'Bereket Alemu', department: 'Electrical Engineering', gender: 'Male', year: '1st', status: 'Active', photoUrl: '' },
+  { id: 'WCU150106', fullName: 'Selamawit Bekele', department: 'Accounting & Finance', gender: 'Female', year: '2nd', status: 'Active', photoUrl: '' }
+];
+
 // Custom Wachemo University Main Gate Emblem (Cantilevered Slanted Wing Architecture)
 const WachemoGateLogo = ({ className = 'w-11 h-11' }) => (
   <svg
@@ -101,28 +107,43 @@ const WachemoGateLogo = ({ className = 'w-11 h-11' }) => (
     </defs>
     <rect width="64" height="64" rx="16" fill="url(#wcuGateBg)" />
     <rect x="2" y="2" width="60" height="60" rx="14" stroke="#ffffff" strokeOpacity="0.22" strokeWidth="1.5" />
-    {/* Iconic Cantilevered Slanted Roof Canopy of Wachemo University Gate */}
     <path d="M8 36L40 12L48 16L14 40L8 36Z" fill="url(#wcuWing)" />
-    {/* Slanted Structural Monolith Pillar */}
     <path d="M35 16L48 16L41 44H28L35 16Z" fill="#cbd5e1" />
-    {/* WCU Circular Crest Medallion on the Gate Pillar */}
     <circle cx="38" cy="27" r="4.2" fill="#059669" stroke="#ffffff" strokeWidth="1.2" />
     <circle cx="38" cy="27" r="1.6" fill="#FBBF24" />
-    {/* Horizontal Sign Wall ("WACHEMO UNIVERSITY") */}
     <path d="M27 38H56V44H24L27 38Z" fill="#475569" />
     <rect x="29" y="40.3" width="24" height="1.5" rx="0.75" fill="#FBBF24" />
-    {/* Curved Plaza & Fountain Base */}
     <path d="M8 44H56V48C56 49.657 54.657 51 53 51H11C9.343 51 8 49.657 8 48V44Z" fill="#10b981" />
     <path d="M12 47.5H52" stroke="#ffffff" strokeOpacity="0.45" strokeWidth="1.2" strokeLinecap="round" />
   </svg>
 );
 
-function getTodayKey() {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
+function formatDateKey(dateObj) {
+  const y = dateObj.getFullYear();
+  const m = String(dateObj.getMonth() + 1).padStart(2, '0');
+  const d = String(dateObj.getDate()).padStart(2, '0');
   return `${y}-${m}-${d}`;
+}
+
+function getTodayKey() {
+  return formatDateKey(new Date());
+}
+
+function getRecentDaysList(numDays) {
+  const list = [];
+  const today = new Date();
+  for (let i = numDays - 1; i >= 0; i--) {
+    const d = new Date(today);
+    d.setDate(today.getDate() - i);
+    list.push({
+      dateKey: formatDateKey(d),
+      dayShort: d.toLocaleDateString('en-US', { weekday: 'short' }),
+      dayFull: d.toLocaleDateString('en-US', { weekday: 'long' }),
+      monthDay: d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
+      isToday: i === 0
+    });
+  }
+  return list;
 }
 
 function getCurrentMealWindow(windows) {
@@ -516,6 +537,453 @@ const QRCodeCanvas = ({ value, size = 80 }) => {
 };
 
 // ============================================================================
+// REUSABLE STUDENT MEAL ATTENDANCE & HISTORY DASHBOARD COMPONENT
+// ============================================================================
+function StudentMealHistoryPanel({
+  students,
+  checkIns,
+  selectedStudentId,
+  onSelectStudentId,
+  periodDays,
+  onChangePeriodDays,
+  allowStudentDropdown = true
+}) {
+  const [lookupInput, setLookupInput] = useState(selectedStudentId || '');
+
+  useEffect(() => {
+    if (selectedStudentId) setLookupInput(selectedStudentId);
+  }, [selectedStudentId]);
+
+  const targetStudent = useMemo(() => {
+    const clean = sanitizeStudentId(selectedStudentId);
+    if (!clean) return students[0] || null;
+    return students.find((s) => sanitizeStudentId(s.id) === clean) || null;
+  }, [students, selectedStudentId]);
+
+  const calendarDays = useMemo(() => getRecentDaysList(periodDays), [periodDays]);
+
+  const attendanceAnalysis = useMemo(() => {
+    if (!targetStudent) {
+      return {
+        daysEaten: 0,
+        daysSkipped: 0,
+        totalMeals: 0,
+        breakfastCount: 0,
+        lunchCount: 0,
+        dinnerCount: 0,
+        attendanceRate: 0,
+        dailyBreakdown: [],
+        skippedDaysList: [],
+        eatenDaysList: []
+      };
+    }
+
+    const cleanTargetId = sanitizeStudentId(targetStudent.id);
+    const studentLogs = checkIns.filter((c) => sanitizeStudentId(c.studentId) === cleanTargetId);
+
+    const byDate = new Map();
+    studentLogs.forEach((log) => {
+      if (!byDate.has(log.dateKey)) {
+        byDate.set(log.dateKey, { breakfast: null, lunch: null, dinner: null, records: [] });
+      }
+      const entry = byDate.get(log.dateKey);
+      if (log.mealWindow === 'breakfast' || log.mealWindow === 'lunch' || log.mealWindow === 'dinner') {
+        entry[log.mealWindow] = log;
+      }
+      entry.records.push(log);
+    });
+
+    let daysEaten = 0;
+    let daysSkipped = 0;
+    let totalMeals = 0;
+    let breakfastCount = 0;
+    let lunchCount = 0;
+    let dinnerCount = 0;
+
+    const dailyBreakdown = calendarDays.map((day) => {
+      const dayEntry = byDate.get(day.dateKey);
+      const hasBreakfast = Boolean(dayEntry?.breakfast);
+      const hasLunch = Boolean(dayEntry?.lunch);
+      const hasDinner = Boolean(dayEntry?.dinner);
+      const mealsCount = (hasBreakfast ? 1 : 0) + (hasLunch ? 1 : 0) + (hasDinner ? 1 : 0);
+      const ateToday = mealsCount > 0;
+
+      if (ateToday) daysEaten++;
+      else daysSkipped++;
+
+      if (hasBreakfast) breakfastCount++;
+      if (hasLunch) lunchCount++;
+      if (hasDinner) dinnerCount++;
+      totalMeals += mealsCount;
+
+      return {
+        ...day,
+        ateToday,
+        mealsCount,
+        hasBreakfast,
+        hasLunch,
+        hasDinner,
+        records: dayEntry?.records || []
+      };
+    });
+
+    const skippedDaysList = dailyBreakdown.filter((d) => !d.ateToday).reverse();
+    const eatenDaysList = dailyBreakdown.filter((d) => d.ateToday).reverse();
+    const attendanceRate = calendarDays.length > 0 ? Math.round((daysEaten / calendarDays.length) * 100) : 0;
+
+    return {
+      daysEaten,
+      daysSkipped,
+      totalMeals,
+      breakfastCount,
+      lunchCount,
+      dinnerCount,
+      attendanceRate,
+      dailyBreakdown,
+      skippedDaysList,
+      eatenDaysList
+    };
+  }, [targetStudent, checkIns, calendarDays]);
+
+  const handleExportStudentReportCsv = () => {
+    if (!targetStudent) return;
+    const headers = ['Date', 'Day', 'Status', 'Breakfast', 'Lunch', 'Dinner', 'Total Meals'];
+    const rows = attendanceAnalysis.dailyBreakdown.map((d) => [
+      d.dateKey,
+      d.dayFull,
+      d.ateToday ? 'EATEN' : 'SKIPPED',
+      d.hasBreakfast ? 'Yes' : 'No',
+      d.hasLunch ? 'Yes' : 'No',
+      d.hasDinner ? 'Yes' : 'No',
+      d.mealsCount
+    ]);
+    const csvContent = [headers, ...rows].map((r) => r.join(',')).join('\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${targetStudent.id}_Meal_History_${periodDays}Days.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+  };
+
+  return (
+    <div className="space-y-5">
+      {/* Student Selector + Weekly / Monthly Toggle */}
+      <div className="bg-slate-900 border border-slate-800 rounded-3xl p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h3 className="text-lg font-extrabold text-white flex items-center gap-2">
+              <CalendarDays className="w-5 h-5 text-emerald-400" />
+              <span>Student Meal Attendance &amp; History</span>
+            </h3>
+            <p className="text-xs text-slate-400 mt-0.5">
+              Track weekly or monthly eating days, skipped days, and exact dates for any student.
+            </p>
+          </div>
+
+          {/* Weekly (7d) vs Monthly (30d) Switch */}
+          <div className="flex items-center bg-slate-950 p-1 rounded-xl border border-slate-800 self-start sm:self-center">
+            <button
+              onClick={() => onChangePeriodDays(7)}
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition ${
+                periodDays === 7 ? 'bg-emerald-600 text-white shadow' : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              Weekly (7 Days)
+            </button>
+            <button
+              onClick={() => onChangePeriodDays(30)}
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition ${
+                periodDays === 30 ? 'bg-emerald-600 text-white shadow' : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              Monthly (30 Days)
+            </button>
+          </div>
+        </div>
+
+        {/* Search by Student ID or Pick from Dropdown */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (lookupInput.trim()) onSelectStudentId(sanitizeStudentId(lookupInput));
+            }}
+            className="flex gap-2"
+          >
+            <input
+              type="text"
+              value={lookupInput}
+              onChange={(e) => setLookupInput(e.target.value)}
+              placeholder="Enter Student ID (e.g. WCU150101)..."
+              className="flex-1 bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm text-white font-mono placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+            />
+            <button
+              type="submit"
+              className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs sm:text-sm"
+            >
+              View
+            </button>
+          </form>
+
+          {allowStudentDropdown && students.length > 0 && (
+            <select
+              value={targetStudent?.id || ''}
+              onChange={(e) => onSelectStudentId(e.target.value)}
+              className="bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-emerald-500"
+            >
+              {students.map((st) => (
+                <option key={st.id} value={st.id}>
+                  {st.fullName} ({st.id})
+                </option>
+              ))}
+            </select>
+          )}
+        </div>
+      </div>
+
+      {!targetStudent ? (
+        <div className="bg-slate-900 border border-slate-800 rounded-3xl p-8 text-center">
+          <p className="text-sm text-slate-400">
+            No student found matching <span className="font-mono text-white font-bold">{selectedStudentId}</span>. Check the ID and try again.
+          </p>
+        </div>
+      ) : (
+        <>
+          {/* Student Profile Header + CSV Export */}
+          <div className="bg-slate-900 border border-slate-800 rounded-3xl p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-center gap-3.5 min-w-0">
+              <img
+                src={targetStudent.photoUrl || getAvatarFallback(targetStudent.fullName)}
+                alt={targetStudent.fullName}
+                onError={(e) => { e.currentTarget.src = getAvatarFallback(targetStudent.fullName); }}
+                className="w-14 h-14 rounded-2xl object-cover border border-slate-700 shrink-0 bg-slate-800"
+              />
+              <div className="min-w-0">
+                <div className="text-base sm:text-lg font-extrabold text-white truncate">
+                  {targetStudent.fullName}
+                </div>
+                <div className="text-xs text-slate-400 mt-0.5">
+                  <span className="font-mono font-bold text-emerald-400">{targetStudent.id}</span> • {targetStudent.department} ({targetStudent.year})
+                </div>
+              </div>
+            </div>
+
+            <button
+              onClick={handleExportStudentReportCsv}
+              className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold text-slate-200 flex items-center gap-1.5"
+            >
+              <Download className="w-3.5 h-3.5 text-emerald-400" />
+              <span>Export {periodDays}-Day CSV</span>
+            </button>
+          </div>
+
+          {/* 4 Summary Metric Cards */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="bg-slate-900 border border-emerald-500/25 rounded-2xl p-4">
+              <div className="text-xs text-slate-400 font-medium">Days Eaten</div>
+              <div className="text-2xl sm:text-3xl font-black text-emerald-400 mt-1">
+                {attendanceAnalysis.daysEaten} <span className="text-xs font-semibold text-slate-500">/ {periodDays}d</span>
+              </div>
+              <div className="text-[11px] text-emerald-300/80 mt-1">
+                {attendanceAnalysis.attendanceRate}% attendance rate
+              </div>
+            </div>
+
+            <div className="bg-slate-900 border border-rose-500/25 rounded-2xl p-4">
+              <div className="text-xs text-slate-400 font-medium">Days Skipped</div>
+              <div className="text-2xl sm:text-3xl font-black text-rose-400 mt-1">
+                {attendanceAnalysis.daysSkipped} <span className="text-xs font-semibold text-slate-500">days</span>
+              </div>
+              <div className="text-[11px] text-rose-300/80 mt-1">
+                0 meals recorded on those days
+              </div>
+            </div>
+
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+              <div className="text-xs text-slate-400 font-medium">Total Meals Served</div>
+              <div className="text-2xl sm:text-3xl font-black text-white mt-1">
+                {attendanceAnalysis.totalMeals}
+              </div>
+              <div className="text-[11px] text-slate-400 mt-1">
+                B:{attendanceAnalysis.breakfastCount} • L:{attendanceAnalysis.lunchCount} • D:{attendanceAnalysis.dinnerCount}
+              </div>
+            </div>
+
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+              <div className="text-xs text-slate-400 font-medium">Avg Meals / Active Day</div>
+              <div className="text-2xl sm:text-3xl font-black text-sky-400 mt-1">
+                {attendanceAnalysis.daysEaten > 0
+                  ? (attendanceAnalysis.totalMeals / attendanceAnalysis.daysEaten).toFixed(1)
+                  : '0.0'}
+              </div>
+              <div className="text-[11px] text-slate-400 mt-1">
+                Out of 3 daily windows
+              </div>
+            </div>
+          </div>
+
+          {/* Visual Day-by-Day Calendar Grid */}
+          <div className="bg-slate-900 border border-slate-800 rounded-3xl p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+              <h4 className="text-sm font-bold text-white flex items-center gap-2">
+                <BarChart3 className="w-4 h-4 text-emerald-400" />
+                <span>Day-by-Day Calendar ({periodDays === 7 ? 'Last 7 Days' : 'Last 30 Days'})</span>
+              </h4>
+              <div className="flex items-center gap-3 text-[11px]">
+                <span className="flex items-center gap-1 text-emerald-300">
+                  <span className="w-2.5 h-2.5 rounded-sm bg-emerald-500/30 border border-emerald-500" /> Ate
+                </span>
+                <span className="flex items-center gap-1 text-rose-300">
+                  <span className="w-2.5 h-2.5 rounded-sm bg-rose-500/20 border border-rose-500/50" /> Skipped
+                </span>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-7 gap-2.5">
+              {attendanceAnalysis.dailyBreakdown.map((day) => (
+                <div
+                  key={day.dateKey}
+                  className={`rounded-2xl p-3 border transition ${
+                    day.ateToday
+                      ? 'bg-emerald-950/35 border-emerald-500/40'
+                      : 'bg-rose-950/20 border-rose-500/25'
+                  } ${day.isToday ? 'ring-2 ring-amber-400/70' : ''}`}
+                >
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="font-extrabold text-slate-200">{day.dayShort}</span>
+                    <span className="text-slate-400">{day.monthDay}</span>
+                  </div>
+
+                  <div className="mt-2 flex items-center justify-between">
+                    <span
+                      className={`text-[10px] font-black uppercase px-1.5 py-0.5 rounded ${
+                        day.ateToday
+                          ? 'bg-emerald-500/20 text-emerald-300'
+                          : 'bg-rose-500/20 text-rose-300'
+                      }`}
+                    >
+                      {day.ateToday ? `${day.mealsCount} Meal${day.mealsCount > 1 ? 's' : ''}` : 'Skipped'}
+                    </span>
+                    {day.isToday && (
+                      <span className="text-[9px] font-bold text-amber-300">TODAY</span>
+                    )}
+                  </div>
+
+                  {/* B / L / D Pills */}
+                  <div className="mt-2.5 grid grid-cols-3 gap-1 text-center text-[10px] font-bold">
+                    <span
+                      className={`py-0.5 rounded ${
+                        day.hasBreakfast
+                          ? 'bg-emerald-500 text-slate-950'
+                          : 'bg-slate-900 text-slate-600 border border-slate-800'
+                      }`}
+                      title="Breakfast"
+                    >
+                      B
+                    </span>
+                    <span
+                      className={`py-0.5 rounded ${
+                        day.hasLunch
+                          ? 'bg-emerald-500 text-slate-950'
+                          : 'bg-slate-900 text-slate-600 border border-slate-800'
+                      }`}
+                      title="Lunch"
+                    >
+                      L
+                    </span>
+                    <span
+                      className={`py-0.5 rounded ${
+                        day.hasDinner
+                          ? 'bg-emerald-500 text-slate-950'
+                          : 'bg-slate-900 text-slate-600 border border-slate-800'
+                      }`}
+                      title="Dinner"
+                    >
+                      D
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Explicit Lists of Exact Days Eaten vs Exact Days Skipped */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {/* Exact Days Eaten */}
+            <div className="bg-slate-900 border border-slate-800 rounded-3xl p-5">
+              <h4 className="text-sm font-bold text-emerald-400 mb-3 flex items-center justify-between">
+                <span>Exact Days Eaten ({attendanceAnalysis.eatenDaysList.length})</span>
+                <CheckCircle2 className="w-4 h-4" />
+              </h4>
+              {attendanceAnalysis.eatenDaysList.length === 0 ? (
+                <p className="text-xs text-slate-500 py-4 text-center">No meals eaten in this {periodDays}-day period.</p>
+              ) : (
+                <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
+                  {attendanceAnalysis.eatenDaysList.map((d) => (
+                    <div
+                      key={d.dateKey}
+                      className="bg-slate-950 border border-emerald-500/20 rounded-xl px-3.5 py-2.5 flex items-center justify-between text-xs"
+                    >
+                      <div>
+                        <div className="font-bold text-white">
+                          {d.dayFull}, {d.monthDay}
+                        </div>
+                        <div className="text-[11px] text-slate-400 font-mono">{d.dateKey}</div>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        {d.hasBreakfast && <span className="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 font-bold">Breakfast</span>}
+                        {d.hasLunch && <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-bold">Lunch</span>}
+                        {d.hasDinner && <span className="px-2 py-0.5 rounded bg-sky-500/20 text-sky-300 font-bold">Dinner</span>}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Exact Days Skipped */}
+            <div className="bg-slate-900 border border-slate-800 rounded-3xl p-5">
+              <h4 className="text-sm font-bold text-rose-400 mb-3 flex items-center justify-between">
+                <span>Exact Days Skipped ({attendanceAnalysis.skippedDaysList.length})</span>
+                <XCircle className="w-4 h-4" />
+              </h4>
+              {attendanceAnalysis.skippedDaysList.length === 0 ? (
+                <p className="text-xs text-emerald-400 py-4 text-center">
+                  100% Attendance! Zero days skipped in this {periodDays}-day period.
+                </p>
+              ) : (
+                <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
+                  {attendanceAnalysis.skippedDaysList.map((d) => (
+                    <div
+                      key={d.dateKey}
+                      className="bg-slate-950 border border-rose-500/20 rounded-xl px-3.5 py-2.5 flex items-center justify-between text-xs"
+                    >
+                      <div>
+                        <div className="font-bold text-slate-200">
+                          {d.dayFull}, {d.monthDay}
+                        </div>
+                        <div className="text-[11px] text-slate-500 font-mono">{d.dateKey}</div>
+                      </div>
+                      <span className="px-2.5 py-0.5 rounded-full bg-rose-500/15 text-rose-300 font-bold text-[11px]">
+                        Skipped All Meals
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+// ============================================================================
 // MAIN APPLICATION COMPONENT
 // ============================================================================
 export default function App() {
@@ -544,6 +1012,10 @@ export default function App() {
   const [newPinInput, setNewPinInput] = useState('');
   const [confirmPinInput, setConfirmPinInput] = useState('');
   const [dbReady, setDbReady] = useState(false);
+
+  // Student Attendance & History Dashboard State
+  const [historyStudentId, setHistoryStudentId] = useState('WCU150101');
+  const [historyPeriodDays, setHistoryPeriodDays] = useState(7);
 
   // Scanner Gate State
   const [cameraActive, setCameraActive] = useState(false);
@@ -701,7 +1173,11 @@ export default function App() {
             setStudents(SAMPLE_STUDENTS);
           }
         } else {
-          setStudents(list.sort((a, b) => (a.fullName || '').localeCompare(b.fullName || '')));
+          const sorted = list.sort((a, b) => (a.fullName || '').localeCompare(b.fullName || ''));
+          setStudents(sorted);
+          if (sorted.length > 0 && !sorted.some((s) => s.id === historyStudentId)) {
+            setHistoryStudentId(sorted[0].id);
+          }
         }
         setDbReady(true);
       },
@@ -1682,12 +2158,12 @@ export default function App() {
 
       {/* TOP NAVIGATION BAR (CLEAN MOBILE-FIRST WACHEMO GATE HEADER) */}
       <header className="sticky top-0 z-30 bg-slate-900/95 backdrop-blur-md border-b border-slate-800 no-print">
-        <div className="max-w-7xl mx-auto px-3.5 sm:px-6 py-2.5 flex items-center justify-between gap-2">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 py-2.5 flex items-center justify-between gap-2">
           {/* Left Brand: Wachemo University Gate Emblem + Crisp Non-Wrapping Title */}
-          <div className="flex items-center gap-2.5 min-w-0 flex-1">
-            <WachemoGateLogo className="w-10 h-10 sm:w-11 sm:h-11 shrink-0 shadow-lg shadow-emerald-500/20 rounded-2xl" />
+          <div className="flex items-center gap-2 min-w-0 flex-1">
+            <WachemoGateLogo className="w-9 h-9 sm:w-11 sm:h-11 shrink-0 shadow-lg shadow-emerald-500/20 rounded-2xl" />
             <div className="min-w-0">
-              <div className="font-extrabold text-sm sm:text-base leading-tight text-white truncate">
+              <div className="font-extrabold text-xs sm:text-base leading-tight text-white truncate">
                 Wachemo Gate
               </div>
               <div className="mt-0.5 flex items-center gap-1.5">
@@ -1697,7 +2173,7 @@ export default function App() {
                   }`}
                 />
                 <span
-                  className={`text-[11px] font-bold truncate ${
+                  className={`text-[10px] sm:text-[11px] font-bold truncate ${
                     activeMeal.key === 'closed' ? 'text-amber-300' : 'text-emerald-300'
                   }`}
                 >
@@ -1711,7 +2187,7 @@ export default function App() {
           <nav className="flex items-center bg-slate-950 p-1 rounded-xl border border-slate-800 shrink-0">
             <button
               onClick={() => setActiveRoute('scanner')}
-              className={`px-2.5 sm:px-3.5 py-2 rounded-lg text-xs font-bold flex items-center gap-1.5 whitespace-nowrap transition-all ${
+              className={`px-2 sm:px-3 py-1.5 sm:py-2 rounded-lg text-[11px] sm:text-xs font-bold flex items-center gap-1 whitespace-nowrap transition-all ${
                 activeRoute === 'scanner'
                   ? 'bg-emerald-600 text-white shadow'
                   : 'text-slate-400 hover:text-white'
@@ -1721,8 +2197,19 @@ export default function App() {
               <span>Scanner</span>
             </button>
             <button
+              onClick={() => setActiveRoute('student')}
+              className={`px-2 sm:px-3 py-1.5 sm:py-2 rounded-lg text-[11px] sm:text-xs font-bold flex items-center gap-1 whitespace-nowrap transition-all ${
+                activeRoute === 'student'
+                  ? 'bg-emerald-600 text-white shadow'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <CalendarDays className="w-3.5 h-3.5 shrink-0" />
+              <span>History</span>
+            </button>
+            <button
               onClick={() => setActiveRoute('admin')}
-              className={`px-2.5 sm:px-3.5 py-2 rounded-lg text-xs font-bold flex items-center gap-1.5 whitespace-nowrap transition-all ${
+              className={`px-2 sm:px-3 py-1.5 sm:py-2 rounded-lg text-[11px] sm:text-xs font-bold flex items-center gap-1 whitespace-nowrap transition-all ${
                 activeRoute === 'admin'
                   ? 'bg-emerald-600 text-white shadow'
                   : 'text-slate-400 hover:text-white'
@@ -1962,7 +2449,24 @@ export default function App() {
       )}
 
       {/* ==================================================================== */}
-      {/* VIEW 2: ADMIN DASHBOARD (/admin)                                     */}
+      {/* VIEW 2: STUDENT MEAL ATTENDANCE & HISTORY PORTAL (WEEKLY / MONTHLY)  */}
+      {/* ==================================================================== */}
+      {activeRoute === 'student' && (
+        <main className="max-w-5xl mx-auto px-4 sm:px-6 py-6">
+          <StudentMealHistoryPanel
+            students={students}
+            checkIns={checkIns}
+            selectedStudentId={historyStudentId}
+            onSelectStudentId={setHistoryStudentId}
+            periodDays={historyPeriodDays}
+            onChangePeriodDays={setHistoryPeriodDays}
+            allowStudentDropdown={true}
+          />
+        </main>
+      )}
+
+      {/* ==================================================================== */}
+      {/* VIEW 3: ADMIN DASHBOARD (/admin)                                     */}
       {/* ==================================================================== */}
       {activeRoute === 'admin' && (
         <main className="max-w-7xl mx-auto px-4 sm:px-6 py-6">
@@ -2010,6 +2514,7 @@ export default function App() {
                 <div className="flex flex-wrap gap-1.5">
                   {[
                     { id: 'overview', label: 'Live Analytics & Override', icon: Users },
+                    { id: 'attendance', label: 'Student Meal History', icon: CalendarDays },
                     { id: 'students', label: 'Excel/CSV Import & Registry', icon: FileSpreadsheet },
                     { id: 'cards', label: 'Printable QR ID Cards', icon: Printer },
                     { id: 'violations', label: `Violations (${violations.length})`, icon: AlertTriangle },
@@ -2107,6 +2612,19 @@ export default function App() {
                     </div>
                   </div>
                 </div>
+              )}
+
+              {/* TAB 1B: STUDENT WEEKLY / MONTHLY MEAL HISTORY IN ADMIN */}
+              {adminTab === 'attendance' && (
+                <StudentMealHistoryPanel
+                  students={students}
+                  checkIns={checkIns}
+                  selectedStudentId={historyStudentId}
+                  onSelectStudentId={setHistoryStudentId}
+                  periodDays={historyPeriodDays}
+                  onChangePeriodDays={setHistoryPeriodDays}
+                  allowStudentDropdown={true}
+                />
               )}
 
               {/* TAB 2: EXCEL / CSV IMPORT & STUDENT REGISTRY */}
@@ -2346,6 +2864,15 @@ export default function App() {
                                 </span>
                               </td>
                               <td className="py-3 px-3 text-right space-x-2">
+                                <button
+                                  onClick={() => {
+                                    setHistoryStudentId(st.id);
+                                    setAdminTab('attendance');
+                                  }}
+                                  className="px-2.5 py-1 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/30 text-xs text-emerald-300 font-semibold"
+                                >
+                                  History
+                                </button>
                                 <button
                                   onClick={() => handleToggleStudentStatus(st)}
                                   className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-200"
