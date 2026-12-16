@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { initializeApp } from 'firebase/app';
+import { initializeApp, getApps } from 'firebase/app';
 import { 
   getAuth, 
   signInWithCustomToken, 
@@ -41,31 +41,83 @@ import {
   X,
   ShieldCheck,
   CalendarDays,
-  BarChart3
+  BarChart3,
+  Database
 } from 'lucide-react';
 
 // ============================================================================
-// FIREBASE CONFIGURATION & SAFE INITIALIZATION
+// FIREBASE CONFIGURATION & SAFE INITIALIZATION (ENV + LOCAL OVERRIDE)
 // ============================================================================
-const firebaseConfig = (() => {
+function parseFirebaseConfigRaw(raw) {
+  if (!raw) return null;
+  if (typeof raw === 'object' && raw.apiKey) return raw;
+  const str = String(raw).trim();
+  if (!str) return null;
   try {
-    if (typeof __firebase_config !== 'undefined' && __firebase_config) {
-      return typeof __firebase_config === 'string' ? JSON.parse(__firebase_config) : __firebase_config;
-    }
-    if (import.meta.env.VITE_FIREBASE_CONFIG) {
-      return JSON.parse(import.meta.env.VITE_FIREBASE_CONFIG);
-    }
+    return JSON.parse(str);
   } catch (e) {
-    console.warn('Firebase config parse warning:', e);
+    // Also support JS object literal pasted directly from Firebase Console (unquoted keys)
+    try {
+      const jsonLike = str
+        .replace(/const\s+\w+\s*=\s*/, '')
+        .replace(/;+\s*$/, '')
+        .replace(/([{,]\s*)([a-zA-Z0-9_]+)\s*:/g, '$1"$2":')
+        .replace(/'/g, '"');
+      const parsed = JSON.parse(jsonLike);
+      if (parsed && parsed.apiKey) return parsed;
+    } catch (e2) {
+      console.warn('Could not parse Firebase config:', e2);
+    }
   }
+  return null;
+}
+
+const initialFirebaseConfig = (() => {
+  if (typeof __firebase_config !== 'undefined' && __firebase_config) {
+    const c = parseFirebaseConfigRaw(__firebase_config);
+    if (c) return c;
+  }
+  if (import.meta.env.VITE_FIREBASE_CONFIG) {
+    const c = parseFirebaseConfigRaw(import.meta.env.VITE_FIREBASE_CONFIG);
+    if (c) return c;
+  }
+  if (import.meta.env.VITE_FIREBASE_API_KEY && import.meta.env.VITE_FIREBASE_PROJECT_ID) {
+    return {
+      apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
+      authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || `${import.meta.env.VITE_FIREBASE_PROJECT_ID}.firebaseapp.com`,
+      projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID,
+      storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || `${import.meta.env.VITE_FIREBASE_PROJECT_ID}.appspot.com`,
+      messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || '',
+      appId: import.meta.env.VITE_FIREBASE_APP_ID || ''
+    };
+  }
+  try {
+    const saved = localStorage.getItem('wcu_firebase_config_override');
+    if (saved) {
+      const c = parseFirebaseConfigRaw(saved);
+      if (c) return c;
+    }
+  } catch (e) {}
   return null;
 })();
 
 const appId = typeof __app_id !== 'undefined' ? __app_id : 'wachemo-cafeteria-prod';
-const isFirebaseConfigured = Boolean(firebaseConfig && firebaseConfig.apiKey);
-const firebaseApp = isFirebaseConfigured ? initializeApp(firebaseConfig) : null;
-const auth = firebaseApp ? getAuth(firebaseApp) : null;
-const db = firebaseApp ? getFirestore(firebaseApp) : null;
+
+let firebaseApp = null;
+let auth = null;
+let db = null;
+let firebaseInitError = '';
+
+if (initialFirebaseConfig && initialFirebaseConfig.apiKey) {
+  try {
+    firebaseApp = getApps().length > 0 ? getApps()[0] : initializeApp(initialFirebaseConfig);
+    auth = getAuth(firebaseApp);
+    db = getFirestore(firebaseApp);
+  } catch (err) {
+    firebaseInitError = err.message || 'Firebase init failed';
+    console.error('Firebase init error:', err);
+  }
+}
 
 // ============================================================================
 // DEFAULT CONSTANTS & SECURITY UTILITIES
@@ -257,9 +309,7 @@ function playTone(type, muted) {
       osc.start();
       osc.stop(ctx.currentTime + 0.45);
     }
-  } catch (e) {
-    // Ignore audio context autoplay errors
-  }
+  } catch (e) {}
 }
 
 // ============================================================================
@@ -288,9 +338,7 @@ async function extractBase64FromPhotoUrl(photoUrl) {
         reader.readAsDataURL(blob);
       });
     }
-  } catch (e) {
-    console.warn('Could not load student reference portrait for face match:', e);
-  }
+  } catch (e) {}
   return null;
 }
 
@@ -490,9 +538,7 @@ async function generateQrDataUrlSafe(value, pixelSize = 160) {
         loadScript('https://cdn.jsdelivr.net/npm/qrcode@1.5.3/build/qrcode.min.js'),
         new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 800))
       ]);
-    } catch (e) {
-      // Fall back to instant built-in QR generator
-    }
+    } catch (e) {}
   }
 
   if (window.QRCode) {
@@ -505,9 +551,7 @@ async function generateQrDataUrlSafe(value, pixelSize = 160) {
         );
       });
       if (url) return url;
-    } catch (e) {
-      // Fall back to local generator
-    }
+    } catch (e) {}
   }
 
   return createDeterministicQrCanvas(String(value || 'WCU'), pixelSize).toDataURL('image/png');
@@ -671,7 +715,6 @@ function StudentMealHistoryPanel({
 
   return (
     <div className="space-y-5">
-      {/* Student Selector + Weekly / Monthly Toggle */}
       <div className="bg-slate-900 border border-slate-800 rounded-3xl p-5 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
@@ -684,7 +727,6 @@ function StudentMealHistoryPanel({
             </p>
           </div>
 
-          {/* Weekly (7d) vs Monthly (30d) Switch */}
           <div className="flex items-center bg-slate-950 p-1 rounded-xl border border-slate-800 self-start sm:self-center">
             <button
               onClick={() => onChangePeriodDays(7)}
@@ -705,7 +747,6 @@ function StudentMealHistoryPanel({
           </div>
         </div>
 
-        {/* Search by Student ID or Pick from Dropdown */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <form
             onSubmit={(e) => {
@@ -753,7 +794,6 @@ function StudentMealHistoryPanel({
         </div>
       ) : (
         <>
-          {/* Student Profile Header + CSV Export */}
           <div className="bg-slate-900 border border-slate-800 rounded-3xl p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4">
             <div className="flex items-center gap-3.5 min-w-0">
               <img
@@ -781,7 +821,6 @@ function StudentMealHistoryPanel({
             </button>
           </div>
 
-          {/* 4 Summary Metric Cards */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
             <div className="bg-slate-900 border border-emerald-500/25 rounded-2xl p-4">
               <div className="text-xs text-slate-400 font-medium">Days Eaten</div>
@@ -826,7 +865,6 @@ function StudentMealHistoryPanel({
             </div>
           </div>
 
-          {/* Visual Day-by-Day Calendar Grid */}
           <div className="bg-slate-900 border border-slate-800 rounded-3xl p-5">
             <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
               <h4 className="text-sm font-bold text-white flex items-center gap-2">
@@ -873,7 +911,6 @@ function StudentMealHistoryPanel({
                     )}
                   </div>
 
-                  {/* B / L / D Pills */}
                   <div className="mt-2.5 grid grid-cols-3 gap-1 text-center text-[10px] font-bold">
                     <span
                       className={`py-0.5 rounded ${
@@ -911,9 +948,7 @@ function StudentMealHistoryPanel({
             </div>
           </div>
 
-          {/* Explicit Lists of Exact Days Eaten vs Exact Days Skipped */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {/* Exact Days Eaten */}
             <div className="bg-slate-900 border border-slate-800 rounded-3xl p-5">
               <h4 className="text-sm font-bold text-emerald-400 mb-3 flex items-center justify-between">
                 <span>Exact Days Eaten ({attendanceAnalysis.eatenDaysList.length})</span>
@@ -945,7 +980,6 @@ function StudentMealHistoryPanel({
               )}
             </div>
 
-            {/* Exact Days Skipped */}
             <div className="bg-slate-900 border border-slate-800 rounded-3xl p-5">
               <h4 className="text-sm font-bold text-rose-400 mb-3 flex items-center justify-between">
                 <span>Exact Days Skipped ({attendanceAnalysis.skippedDaysList.length})</span>
@@ -994,15 +1028,38 @@ export default function App() {
   const [adminPassInput, setAdminPassInput] = useState('');
   const [adminAuthError, setAdminAuthError] = useState('');
 
+  // Cloud Database Diagnostics State
+  const [cloudStatus, setCloudStatus] = useState(() => {
+    if (!initialFirebaseConfig) return { state: 'unconfigured', message: 'Firebase config not found in Vercel Env (Local Mode)' };
+    if (firebaseInitError) return { state: 'error', message: `Init error: ${firebaseInitError}` };
+    return { state: 'connecting', message: `Connecting to ${initialFirebaseConfig.projectId}...` };
+  });
+  const [firebaseConfigInput, setFirebaseConfigInput] = useState('');
+
   // Anti-Brute-Force Lockout & Auto-Session Timeout
   const [failedPinAttempts, setFailedPinAttempts] = useState(0);
   const [lockoutUntil, setLockoutUntil] = useState(0);
   const [lockoutSecondsLeft, setLockoutSecondsLeft] = useState(0);
   const lastAdminActivityRef = useRef(Date.now());
 
-  // Firestore Live State
-  const [students, setStudents] = useState([]);
-  const [checkIns, setCheckIns] = useState([]);
+  // Firestore Live State (backed by localStorage cache when offline)
+  const [students, setStudents] = useState(() => {
+    try {
+      const cached = localStorage.getItem('wcu_students_cache');
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch (e) {}
+    return SAMPLE_STUDENTS;
+  });
+  const [checkIns, setCheckIns] = useState(() => {
+    try {
+      const cached = localStorage.getItem('wcu_checkins_cache');
+      if (cached) return JSON.parse(cached) || [];
+    } catch (e) {}
+    return [];
+  });
   const [violations, setViolations] = useState([]);
   const [mealWindows, setMealWindows] = useState(DEFAULT_MEAL_WINDOWS);
   const [overrideActiveWindow, setOverrideActiveWindow] = useState('auto');
@@ -1012,6 +1069,19 @@ export default function App() {
   const [newPinInput, setNewPinInput] = useState('');
   const [confirmPinInput, setConfirmPinInput] = useState('');
   const [dbReady, setDbReady] = useState(false);
+
+  // Sync students & checkIns to localStorage cache as offline backup
+  useEffect(() => {
+    try {
+      localStorage.setItem('wcu_students_cache', JSON.stringify(students));
+    } catch (e) {}
+  }, [students]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('wcu_checkins_cache', JSON.stringify(checkIns));
+    } catch (e) {}
+  }, [checkIns]);
 
   // Student Attendance & History Dashboard State
   const [historyStudentId, setHistoryStudentId] = useState('WCU150101');
@@ -1045,10 +1115,9 @@ export default function App() {
 
   const showToast = (msg, type = 'info') => {
     setToastMsg({ msg, type });
-    setTimeout(() => setToastMsg(null), 3500);
+    setTimeout(() => setToastMsg(null), 4000);
   };
 
-  // Capture current video frame resized to 512px max width for fast LTE upload
   const captureCurrentVideoFrameBase64 = () => {
     try {
       if (!cameraActive || !videoRef.current || !canvasRef.current) return null;
@@ -1116,7 +1185,7 @@ export default function App() {
   // 1. FIREBASE AUTHENTICATION
   // --------------------------------------------------------------------------
   useEffect(() => {
-    if (!isFirebaseConfigured || !auth) {
+    if (!firebaseApp || !auth) {
       setUser({ uid: 'local-preview-admin', isAnonymous: true });
       return;
     }
@@ -1129,6 +1198,10 @@ export default function App() {
         }
       } catch (err) {
         console.error('Auth error:', err);
+        setCloudStatus({
+          state: 'error',
+          message: `Auth error (${err.code || err.message}) — Enable Anonymous Sign-In in Firebase Console`
+        });
         setUser({ uid: 'local-preview-admin', isAnonymous: true });
       }
     };
@@ -1143,13 +1216,7 @@ export default function App() {
   // 2. FIRESTORE REAL-TIME LISTENERS
   // --------------------------------------------------------------------------
   useEffect(() => {
-    if (!user) return;
-
-    if (!isFirebaseConfigured || !db) {
-      setStudents(SAMPLE_STUDENTS);
-      setDbReady(true);
-      return;
-    }
+    if (!user || !firebaseApp || !db) return;
 
     const studentsCol = collection(db, 'artifacts', appId, 'public', 'data', 'students');
     const checkInsCol = collection(db, 'artifacts', appId, 'public', 'data', 'checkins');
@@ -1159,6 +1226,10 @@ export default function App() {
     const unsubStudents = onSnapshot(
       studentsCol,
       async (snapshot) => {
+        setCloudStatus({
+          state: 'connected',
+          message: `Connected to Firebase (${initialFirebaseConfig?.projectId || 'Cloud'})`
+        });
         const list = snapshot.docs.map((d) => ({ ...d.data(), docId: d.id }));
         if (list.length === 0 && !dbReady) {
           try {
@@ -1170,12 +1241,11 @@ export default function App() {
             await batch.commit();
           } catch (e) {
             console.warn('Seed skipped:', e);
-            setStudents(SAMPLE_STUDENTS);
           }
-        } else {
+        } else if (list.length > 0) {
           const sorted = list.sort((a, b) => (a.fullName || '').localeCompare(b.fullName || ''));
           setStudents(sorted);
-          if (sorted.length > 0 && !sorted.some((s) => s.id === historyStudentId)) {
+          if (!sorted.some((s) => s.id === historyStudentId)) {
             setHistoryStudentId(sorted[0].id);
           }
         }
@@ -1183,7 +1253,10 @@ export default function App() {
       },
       (err) => {
         console.error('Students listener error:', err);
-        setStudents(SAMPLE_STUDENTS);
+        setCloudStatus({
+          state: 'error',
+          message: `Firestore read error (${err.code || err.message}) — Open Firestore Rules in Firebase Console`
+        });
       }
     );
 
@@ -1295,7 +1368,6 @@ export default function App() {
     setIsProcessingScan(true);
 
     try {
-      // Step 0: Enforce Eating Hours Window
       if (!isManualOverride && activeMeal.key === 'closed') {
         playTone('error', muted);
         setGateFeedback({
@@ -1309,7 +1381,6 @@ export default function App() {
         return;
       }
 
-      // Step A: Lookup student in database
       const student = students.find((s) => sanitizeStudentId(s.id) === cleanId);
       if (!student) {
         playTone('error', muted);
@@ -1324,10 +1395,9 @@ export default function App() {
           dateKey: todayKey,
           timestamp: Date.now()
         };
-        if (isFirebaseConfigured && db) {
-          await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'violations', violationObj.id), violationObj);
-        } else {
-          setViolations((prev) => [violationObj, ...prev]);
+        setViolations((prev) => [violationObj, ...prev]);
+        if (db) {
+          setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'violations', violationObj.id), violationObj).catch(() => {});
         }
         setGateFeedback({
           status: 'rejected',
@@ -1353,7 +1423,6 @@ export default function App() {
         return;
       }
 
-      // Step B: Check Duplicate Meal in Active Window
       const duplicateRecord = todaysCheckIns.find(
         (c) => sanitizeStudentId(c.studentId) === cleanId && c.mealWindow === activeMeal.key
       );
@@ -1371,10 +1440,9 @@ export default function App() {
           dateKey: todayKey,
           timestamp: Date.now()
         };
-        if (isFirebaseConfigured && db) {
-          await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'violations', violationObj.id), violationObj);
-        } else {
-          setViolations((prev) => [violationObj, ...prev]);
+        setViolations((prev) => [violationObj, ...prev]);
+        if (db) {
+          setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'violations', violationObj.id), violationObj).catch(() => {});
         }
         setGateFeedback({
           status: 'rejected',
@@ -1387,7 +1455,6 @@ export default function App() {
         return;
       }
 
-      // Step C: Enforce AI Vision Dress/Hair/Face Inspection whenever AI Inspector is ON
       const activeFrame = frameBase64 || captureCurrentVideoFrameBase64();
 
       if (!isManualOverride && liveAiPreviewMode && !activeFrame) {
@@ -1425,10 +1492,9 @@ export default function App() {
             dateKey: todayKey,
             timestamp: Date.now()
           };
-          if (isFirebaseConfigured && db) {
-            await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'violations', violationObj.id), violationObj);
-          } else {
-            setViolations((prev) => [violationObj, ...prev]);
+          setViolations((prev) => [violationObj, ...prev]);
+          if (db) {
+            setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'violations', violationObj.id), violationObj).catch(() => {});
           }
 
           setGateFeedback({
@@ -1443,7 +1509,7 @@ export default function App() {
         }
       }
 
-      // Step D: Approve & Log Meal Check-In
+      // Approve & Log Meal Check-In (Optimistic local + Firestore cloud sync)
       const checkInId = `${todayKey}_${activeMeal.key}_${student.id}_${Date.now()}`;
       const checkInRecord = {
         id: checkInId,
@@ -1458,11 +1524,7 @@ export default function App() {
         method: isManualOverride ? 'Admin Override' : liveAiPreviewMode ? 'QR + AI Vision' : 'QR ID Only'
       };
 
-      if (isFirebaseConfigured && db) {
-        await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'checkins', checkInId), checkInRecord);
-      } else {
-        setCheckIns((prev) => [checkInRecord, ...prev]);
-      }
+      setCheckIns((prev) => [checkInRecord, ...prev]);
       playTone('success', muted);
 
       setGateFeedback({
@@ -1476,6 +1538,13 @@ export default function App() {
           ? 'QR ID & Dress/Hair Compliance Verified'
           : 'QR ID Verified (AI Inspector Off)'
       });
+
+      if (db) {
+        setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'checkins', checkInId), checkInRecord).catch((err) => {
+          console.error('Check-in cloud write failed:', err);
+          showToast(`Cloud sync warning: ${err.code || err.message}`, 'error');
+        });
+      }
 
       if (isManualOverride) {
         showToast(`Manual check-in logged for ${student.fullName}`, 'success');
@@ -1630,7 +1699,13 @@ export default function App() {
         importedCount++;
       });
 
-      if (isFirebaseConfigured && db) {
+      setStudents((prev) => {
+        const map = new Map(prev.map((s) => [s.id, s]));
+        newRecords.forEach((r) => map.set(r.id, r));
+        return Array.from(map.values()).sort((a, b) => (a.fullName || '').localeCompare(b.fullName || ''));
+      });
+
+      if (db) {
         try {
           for (let i = 0; i < newRecords.length; i += 450) {
             const chunk = newRecords.slice(i, i + 450);
@@ -1641,16 +1716,14 @@ export default function App() {
             });
             await batch.commit();
           }
+          setCloudStatus({ state: 'connected', message: `Connected to Firebase (${initialFirebaseConfig?.projectId})` });
         } catch (dbErr) {
           console.error('Firestore batch write error:', dbErr);
-          showToast(`Cloud sync warning: ${dbErr.message || 'Check Firestore rules'}`, 'error');
+          setCloudStatus({ state: 'error', message: `Cloud write failed: ${dbErr.code || dbErr.message}` });
+          showToast(`Cloud sync error: ${dbErr.code || dbErr.message}`, 'error');
         }
       }
-      setStudents((prev) => {
-        const map = new Map(prev.map((s) => [s.id, s]));
-        newRecords.forEach((r) => map.set(r.id, r));
-        return Array.from(map.values()).sort((a, b) => (a.fullName || '').localeCompare(b.fullName || ''));
-      });
+
       setUploadStatus({
         loading: false,
         success: `Successfully registered ${importedCount} students and generated QR ID cards!`
@@ -1683,7 +1756,7 @@ export default function App() {
   };
 
   // --------------------------------------------------------------------------
-  // 7. ADMIN CRUD & CRYPTOGRAPHIC PIN SETTINGS HANDLERS
+  // 7. ADMIN CRUD & CLOUD CONFIGURATION HANDLERS
   // --------------------------------------------------------------------------
   const compressImageFileToDataUrl = (file) => {
     return new Promise((resolve, reject) => {
@@ -1727,18 +1800,17 @@ export default function App() {
     if (!file || !user || !adminUnlocked) return;
     try {
       const compressedDataUrl = await compressImageFileToDataUrl(file);
-      if (isFirebaseConfigured && db) {
+      setStudents((prev) =>
+        prev.map((s) => (s.id === student.id ? { ...s, photoUrl: compressedDataUrl } : s))
+      );
+      if (db) {
         await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'students', student.id), {
           photoUrl: compressedDataUrl
         });
-      } else {
-        setStudents((prev) =>
-          prev.map((s) => (s.id === student.id ? { ...s, photoUrl: compressedDataUrl } : s))
-        );
       }
       showToast(`Updated portrait for ${student.fullName}`, 'success');
     } catch (err) {
-      showToast('Failed to update portrait photo', 'error');
+      showToast(`Portrait cloud sync error: ${err.code || err.message}`, 'error');
     }
     e.target.value = '';
   };
@@ -1766,61 +1838,82 @@ export default function App() {
       status: 'Active',
       createdAt: Date.now()
     };
-    try {
-      // Optimistically add immediately so UI updates without waiting on slow LTE
-      setStudents((prev) =>
-        [record, ...prev.filter((s) => s.id !== cleanId)].sort((a, b) =>
-          (a.fullName || '').localeCompare(b.fullName || '')
-        )
-      );
-      setNewStudent({ id: '', fullName: '', department: '', gender: 'Male', year: '1st', photoUrl: '' });
 
-      if (isFirebaseConfigured && db) {
-        await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'students', cleanId), record);
-      }
-      showToast(`Saved & registered ${cleanName} (${cleanId})`, 'success');
+    // Update UI & local cache immediately
+    setStudents((prev) =>
+      [record, ...prev.filter((s) => s.id !== cleanId)].sort((a, b) =>
+        (a.fullName || '').localeCompare(b.fullName || '')
+      )
+    );
+    setNewStudent({ id: '', fullName: '', department: '', gender: 'Male', year: '1st', photoUrl: '' });
+
+    if (!db) {
+      showToast(`Saved ${cleanName} locally (Connect Firebase in Settings to sync across devices)`, 'info');
+      return;
+    }
+
+    try {
+      await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'students', cleanId), record);
+      setCloudStatus({ state: 'connected', message: `Connected to Firebase (${initialFirebaseConfig?.projectId})` });
+      showToast(`Saved & synced ${cleanName} to Firebase Cloud!`, 'success');
     } catch (err) {
-      console.error('Save student error:', err);
-      showToast(`Cloud save error: ${err.message || 'Check Firebase Firestore Rules'}`, 'error');
+      console.error('Save student Firestore error:', err);
+      setCloudStatus({ state: 'error', message: `Cloud write blocked: ${err.code || err.message}` });
+      showToast(`Cloud save blocked (${err.code || err.message}) — Open Firestore Rules!`, 'error');
+    }
+  };
+
+  const handleSaveFirebaseConfigOverride = (e) => {
+    e.preventDefault();
+    const parsed = parseFirebaseConfigRaw(firebaseConfigInput);
+    if (!parsed || !parsed.apiKey || !parsed.projectId) {
+      showToast('Invalid Firebase Config. Paste the full firebaseConfig JSON object with apiKey & projectId.', 'error');
+      return;
+    }
+    try {
+      localStorage.setItem('wcu_firebase_config_override', JSON.stringify(parsed));
+      showToast('Firebase Config saved! Reloading app to connect...', 'success');
+      setTimeout(() => window.location.reload(), 700);
+    } catch (err) {
+      showToast('Could not save config to browser storage', 'error');
     }
   };
 
   const handleToggleStudentStatus = async (student) => {
     if (!user || !adminUnlocked) return;
     const nextStatus = student.status === 'Suspended' ? 'Active' : 'Suspended';
-    if (isFirebaseConfigured && db) {
-      await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'students', student.id), {
+    setStudents((prev) =>
+      prev.map((s) => (s.id === student.id ? { ...s, status: nextStatus } : s))
+    );
+    if (db) {
+      updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'students', student.id), {
         status: nextStatus
-      });
-    } else {
-      setStudents((prev) =>
-        prev.map((s) => (s.id === student.id ? { ...s, status: nextStatus } : s))
-      );
+      }).catch((err) => showToast(`Cloud error: ${err.code || err.message}`, 'error'));
     }
     showToast(`${student.fullName} marked as ${nextStatus}`);
   };
 
   const handleDeleteStudent = async (studentId) => {
     if (!user || !adminUnlocked) return;
-    if (isFirebaseConfigured && db) {
-      await deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', 'students', studentId));
-    } else {
-      setStudents((prev) => prev.filter((s) => s.id !== studentId));
+    setStudents((prev) => prev.filter((s) => s.id !== studentId));
+    if (db) {
+      deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', 'students', studentId)).catch((err) =>
+        showToast(`Cloud error: ${err.code || err.message}`, 'error')
+      );
     }
     showToast(`Deleted student ${studentId}`);
   };
 
   const handleClearAllViolations = async () => {
     if (!user || !adminUnlocked || violations.length === 0) return;
-    if (isFirebaseConfigured && db) {
+    if (db) {
       const batch = writeBatch(db);
       violations.forEach((v) => {
         batch.delete(doc(db, 'artifacts', appId, 'public', 'data', 'violations', v.docId));
       });
-      await batch.commit();
-    } else {
-      setViolations([]);
+      await batch.commit().catch(() => {});
     }
+    setViolations([]);
     showToast('All violation logs cleared', 'success');
   };
 
@@ -1828,12 +1921,12 @@ export default function App() {
     if (!user || !adminUnlocked) return;
     setMealWindows(updatedWindows);
     setOverrideActiveWindow(updatedOverride);
-    if (isFirebaseConfigured && db) {
-      await setDoc(
+    if (db) {
+      setDoc(
         doc(db, 'artifacts', appId, 'public', 'data', 'settings', 'mealWindows'),
         { windows: updatedWindows, overrideActiveWindow: updatedOverride },
         { merge: true }
-      );
+      ).catch((err) => showToast(`Cloud settings error: ${err.code || err.message}`, 'error'));
     }
     showToast('Meal schedule settings saved', 'success');
   };
@@ -1890,12 +1983,12 @@ export default function App() {
     setStoredPinHash(newHash);
     setNewPinInput('');
     setConfirmPinInput('');
-    if (isFirebaseConfigured && db) {
-      await setDoc(
+    if (db) {
+      setDoc(
         doc(db, 'artifacts', appId, 'public', 'data', 'settings', 'mealWindows'),
         { adminPinHash: newHash, adminPin: null },
         { merge: true }
-      );
+      ).catch(() => {});
     }
     showToast('Encrypted Admin PIN updated!', 'success');
   };
@@ -1910,12 +2003,12 @@ export default function App() {
     }
     setStoredGeminiKey(trimmed);
     setGeminiKeyInput('');
-    if (isFirebaseConfigured && db) {
-      await setDoc(
+    if (db) {
+      setDoc(
         doc(db, 'artifacts', appId, 'public', 'data', 'settings', 'mealWindows'),
         { geminiApiKey: trimmed },
         { merge: true }
-      );
+      ).catch(() => {});
     }
     showToast('Gemini Vision API Key saved & active!', 'success');
   };
@@ -2042,7 +2135,6 @@ export default function App() {
   // ============================================================================
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 font-sans selection:bg-emerald-500/30">
-      {/* PRINT STYLESHEET FOR QR ID CARDS */}
       <style>{`
         @media print {
           body * { visibility: hidden; }
@@ -2060,7 +2152,7 @@ export default function App() {
         }
       `}</style>
 
-      {/* EXPORTED QR SHEET PREVIEW MODAL (100% iOS SAFARI SAVEABLE & PRINTABLE) */}
+      {/* EXPORTED QR SHEET PREVIEW MODAL */}
       {exportedSheetPreviewUrl && (
         <div className="fixed inset-0 z-50 bg-slate-950/90 backdrop-blur-md flex flex-col p-4">
           <div className="max-w-3xl w-full mx-auto bg-slate-900 border border-slate-700 rounded-3xl overflow-hidden flex flex-col max-h-[90vh] shadow-2xl">
@@ -2110,7 +2202,7 @@ export default function App() {
         </div>
       )}
 
-      {/* GLOBAL FULL-SCREEN GATE FEEDBACK OVERLAY (GREEN / RED) */}
+      {/* GLOBAL FULL-SCREEN GATE FEEDBACK OVERLAY */}
       {gateFeedback && (
         <div
           onClick={() => setGateFeedback(null)}
@@ -2163,16 +2255,15 @@ export default function App() {
 
       {/* TOAST NOTIFICATION */}
       {toastMsg && (
-        <div className="fixed bottom-5 right-5 z-40 bg-slate-800 border border-slate-700 text-white px-4 py-3 rounded-2xl shadow-xl flex items-center gap-2.5 text-sm font-medium no-print">
-          <Sparkles className="w-4 h-4 text-emerald-400" />
+        <div className="fixed bottom-5 right-5 z-40 bg-slate-800 border border-slate-700 text-white px-4 py-3 rounded-2xl shadow-xl flex items-center gap-2.5 text-sm font-medium no-print max-w-sm">
+          <Sparkles className="w-4 h-4 text-emerald-400 shrink-0" />
           <span>{toastMsg.msg}</span>
         </div>
       )}
 
-      {/* TOP NAVIGATION BAR (CLEAN MOBILE-FIRST WACHEMO GATE HEADER) */}
+      {/* TOP NAVIGATION BAR */}
       <header className="sticky top-0 z-30 bg-slate-900/95 backdrop-blur-md border-b border-slate-800 no-print">
         <div className="max-w-7xl mx-auto px-3 sm:px-6 py-2.5 flex items-center justify-between gap-2">
-          {/* Left Brand: Wachemo University Gate Emblem + Crisp Non-Wrapping Title */}
           <div className="flex items-center gap-2 min-w-0 flex-1">
             <WachemoGateLogo className="w-9 h-9 sm:w-11 sm:h-11 shrink-0 shadow-lg shadow-emerald-500/20 rounded-2xl" />
             <div className="min-w-0">
@@ -2196,7 +2287,6 @@ export default function App() {
             </div>
           </div>
 
-          {/* Right Navigation Segmented Control */}
           <nav className="flex items-center bg-slate-950 p-1 rounded-xl border border-slate-800 shrink-0">
             <button
               onClick={() => setActiveRoute('scanner')}
@@ -2240,7 +2330,6 @@ export default function App() {
       {/* ==================================================================== */}
       {activeRoute === 'scanner' && (
         <main className="max-w-3xl mx-auto px-4 py-6 space-y-6">
-          {/* Status Banner */}
           <div className="grid grid-cols-3 gap-2.5">
             <div className="bg-slate-900 border border-slate-800 rounded-2xl p-3 text-center flex flex-col justify-center">
               <div className="text-[11px] text-slate-400">Meal Window</div>
@@ -2273,7 +2362,6 @@ export default function App() {
             </div>
           </div>
 
-          {/* Camera Viewport Card */}
           <div className="bg-slate-900 border border-slate-800 rounded-3xl overflow-hidden shadow-2xl">
             <div className="p-4 border-b border-slate-800 flex items-center justify-between">
               <div className="flex items-center gap-2">
@@ -2365,7 +2453,6 @@ export default function App() {
               )}
             </div>
 
-            {/* Active Rules Reminder Strip */}
             <div className="bg-slate-950/80 px-4 py-3 border-t border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
               <span className="font-semibold text-slate-300">Enforced Rules:</span>
               <span className="px-2 py-0.5 rounded bg-slate-900 border border-slate-800">No Religious Attire</span>
@@ -2374,7 +2461,6 @@ export default function App() {
             </div>
           </div>
 
-          {/* Quick Gate Simulator / Manual Card Entry */}
           <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4">
             <div className="flex items-center justify-between mb-3">
               <span className="text-xs font-bold uppercase tracking-wider text-slate-400">
@@ -2424,7 +2510,6 @@ export default function App() {
             </div>
           </div>
 
-          {/* Recent Gate Activity Feed */}
           <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4">
             <h3 className="text-sm font-bold text-white mb-3 flex items-center justify-between">
               <span>Recent Gate Activity (Today)</span>
@@ -2560,9 +2645,32 @@ export default function App() {
                 </button>
               </div>
 
-              {/* TAB 1: OVERVIEW, LIVE MEAL COUNTS & MANUAL OVERRIDE */}
+              {/* TAB 1: OVERVIEW */}
               {adminTab === 'overview' && (
                 <div className="space-y-6">
+                  {/* Live Cloud Database Status Banner */}
+                  <div
+                    className={`rounded-2xl px-4 py-3 border flex flex-wrap items-center justify-between gap-2 text-xs ${
+                      cloudStatus.state === 'connected'
+                        ? 'bg-emerald-950/40 border-emerald-500/30 text-emerald-300'
+                        : 'bg-amber-950/40 border-amber-500/35 text-amber-200'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2">
+                      <Database className="w-4 h-4 shrink-0" />
+                      <span className="font-bold">Database Status:</span>
+                      <span>{cloudStatus.message}</span>
+                    </div>
+                    {cloudStatus.state !== 'connected' && (
+                      <button
+                        onClick={() => setAdminTab('settings')}
+                        className="px-3 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-200 font-bold"
+                      >
+                        Fix Cloud Sync →
+                      </button>
+                    )}
+                  </div>
+
                   <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
                     <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5">
                       <div className="text-xs text-slate-400 font-medium">Registered Students</div>
@@ -3025,11 +3133,10 @@ export default function App() {
                             </span>
                             <button
                               onClick={() => {
-                                if (isFirebaseConfigured && db) {
-                                  deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', 'violations', v.docId));
-                                } else {
-                                  setViolations((prev) => prev.filter((item) => item.docId !== v.docId));
+                                if (db) {
+                                  deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', 'violations', v.docId)).catch(() => {});
                                 }
+                                setViolations((prev) => prev.filter((item) => item.docId !== v.docId));
                               }}
                               className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-white"
                               title="Dismiss Violation"
@@ -3046,69 +3153,110 @@ export default function App() {
 
               {/* TAB 5: MEAL WINDOWS & SECURITY CONFIGURATION */}
               {adminTab === 'settings' && (
-                <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 max-w-2xl">
-                  <h3 className="text-lg font-bold text-white mb-1">Meal Time Windows & Duplicate Lock</h3>
-                  <p className="text-xs text-slate-400 mb-6">
-                    Configure operating hours for Breakfast, Lunch, and Dinner. Students can only check in once per active window.
-                  </p>
+                <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 max-w-2xl space-y-8">
+                  <div>
+                    <h3 className="text-lg font-bold text-white mb-1">Meal Time Windows & Duplicate Lock</h3>
+                    <p className="text-xs text-slate-400 mb-6">
+                      Configure operating hours for Breakfast, Lunch, and Dinner. Students can only check in once per active window.
+                    </p>
 
-                  <div className="mb-6">
-                    <label className="block text-xs font-bold uppercase text-slate-400 mb-2">
-                      Active Gate Mode Override
-                    </label>
-                    <select
-                      value={overrideActiveWindow}
-                      onChange={(e) => handleSaveMealWindows(mealWindows, e.target.value)}
-                      className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-sm text-white"
-                    >
-                      <option value="auto">Automatic (Follow Scheduled Clock Hours)</option>
-                      <option value="breakfast">Force Active: Breakfast</option>
-                      <option value="lunch">Force Active: Lunch</option>
-                      <option value="dinner">Force Active: Dinner</option>
-                    </select>
+                    <div className="mb-6">
+                      <label className="block text-xs font-bold uppercase text-slate-400 mb-2">
+                        Active Gate Mode Override
+                      </label>
+                      <select
+                        value={overrideActiveWindow}
+                        onChange={(e) => handleSaveMealWindows(mealWindows, e.target.value)}
+                        className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-sm text-white"
+                      >
+                        <option value="auto">Automatic (Follow Scheduled Clock Hours)</option>
+                        <option value="breakfast">Force Active: Breakfast</option>
+                        <option value="lunch">Force Active: Lunch</option>
+                        <option value="dinner">Force Active: Dinner</option>
+                      </select>
+                    </div>
+
+                    <div className="space-y-4">
+                      {['breakfast', 'lunch', 'dinner'].map((key) => {
+                        const win = mealWindows[key];
+                        return (
+                          <div
+                            key={key}
+                            className="bg-slate-950 border border-slate-800 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-4"
+                          >
+                            <div className="font-bold text-white capitalize w-28">{win.label}</div>
+                            <div className="flex items-center gap-2">
+                              <input
+                                type="time"
+                                value={win.start}
+                                onChange={(e) =>
+                                  handleSaveMealWindows(
+                                    { ...mealWindows, [key]: { ...win, start: e.target.value } },
+                                    overrideActiveWindow
+                                  )
+                                }
+                                className="bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-sm text-white"
+                              />
+                              <span className="text-slate-500">to</span>
+                              <input
+                                type="time"
+                                value={win.end}
+                                onChange={(e) =>
+                                  handleSaveMealWindows(
+                                    { ...mealWindows, [key]: { ...win, end: e.target.value } },
+                                    overrideActiveWindow
+                                  )
+                                }
+                                className="bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-sm text-white"
+                              />
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
                   </div>
 
-                  <div className="space-y-4">
-                    {['breakfast', 'lunch', 'dinner'].map((key) => {
-                      const win = mealWindows[key];
-                      return (
-                        <div
-                          key={key}
-                          className="bg-slate-950 border border-slate-800 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-4"
-                        >
-                          <div className="font-bold text-white capitalize w-28">{win.label}</div>
-                          <div className="flex items-center gap-2">
-                            <input
-                              type="time"
-                              value={win.start}
-                              onChange={(e) =>
-                                handleSaveMealWindows(
-                                  { ...mealWindows, [key]: { ...win, start: e.target.value } },
-                                  overrideActiveWindow
-                                )
-                              }
-                              className="bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-sm text-white"
-                            />
-                            <span className="text-slate-500">to</span>
-                            <input
-                              type="time"
-                              value={win.end}
-                              onChange={(e) =>
-                                handleSaveMealWindows(
-                                  { ...mealWindows, [key]: { ...win, end: e.target.value } },
-                                  overrideActiveWindow
-                                )
-                              }
-                              className="bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-sm text-white"
-                            />
-                          </div>
-                        </div>
-                      );
-                    })}
+                  {/* Firebase Cloud Database Sync Diagnostics & Direct Config */}
+                  <div className="pt-6 border-t border-slate-800">
+                    <h4 className="text-base font-bold text-white mb-1 flex items-center gap-2">
+                      <Database className="w-4 h-4 text-emerald-400" />
+                      <span>Firebase Cloud Database Connection</span>
+                    </h4>
+                    <div
+                      className={`mt-2 mb-3 p-3 rounded-xl border text-xs ${
+                        cloudStatus.state === 'connected'
+                          ? 'bg-emerald-950/40 border-emerald-500/30 text-emerald-300'
+                          : 'bg-rose-950/35 border-rose-500/35 text-rose-200'
+                      }`}
+                    >
+                      <div className="font-bold">Status: {cloudStatus.message}</div>
+                      {cloudStatus.state !== 'connected' && (
+                        <ul className="list-disc pl-4 mt-1.5 space-y-1 text-[11px] text-slate-300">
+                          <li>In <strong>Firebase Console → Authentication → Sign-in method</strong>, enable <strong>Anonymous</strong>.</li>
+                          <li>In <strong>Firebase Console → Firestore Database → Rules</strong>, set <code>allow read, write: if true;</code> and click <strong>Publish</strong>.</li>
+                          <li>Or paste your Web App <code>firebaseConfig</code> JSON below to connect immediately:</li>
+                        </ul>
+                      )}
+                    </div>
+                    <form onSubmit={handleSaveFirebaseConfigOverride} className="space-y-2.5">
+                      <textarea
+                        rows={3}
+                        value={firebaseConfigInput}
+                        onChange={(e) => setFirebaseConfigInput(e.target.value)}
+                        placeholder='Paste firebaseConfig JSON here, e.g. {"apiKey":"AIza...","projectId":"wachemo-cafeteria",...}'
+                        className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-xs font-mono text-white focus:outline-none focus:border-emerald-500"
+                      />
+                      <button
+                        type="submit"
+                        className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-white font-bold text-xs"
+                      >
+                        Connect Firebase Config
+                      </button>
+                    </form>
                   </div>
 
                   {/* Change Admin Portal PIN (SHA-256 Encrypted) */}
-                  <div className="mt-8 pt-6 border-t border-slate-800">
+                  <div className="pt-6 border-t border-slate-800">
                     <h4 className="text-base font-bold text-white mb-1 flex items-center gap-2">
                       <ShieldCheck className="w-4 h-4 text-emerald-400" />
                       <span>Change Admin Portal PIN (SHA-256 Encrypted)</span>
@@ -3145,7 +3293,7 @@ export default function App() {
                   </div>
 
                   {/* Gemini Vision API Key Configuration */}
-                  <div className="mt-8 pt-6 border-t border-slate-800">
+                  <div className="pt-6 border-t border-slate-800">
                     <h4 className="text-base font-bold text-white mb-1 flex items-center gap-2">
                       <Sparkles className="w-4 h-4 text-emerald-400" />
                       <span>Gemini Vision API Key (AI Dress &amp; Face Check)</span>
