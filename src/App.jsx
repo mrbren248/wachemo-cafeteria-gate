@@ -39,7 +39,8 @@ import {
   Utensils, 
   Plus, 
   LogOut,
-  Check
+  Check,
+  X
 } from 'lucide-react';
 
 // ============================================================================
@@ -135,7 +136,7 @@ function playTone(type, muted) {
 // GEMINI VISION COMPLIANCE & IDENTITY VERIFICATION (ANTI-CARD-SHARING)
 // ============================================================================
 async function analyzeStudentComplianceWithGemini(base64Jpeg, student = {}) {
-  const apiKey = (typeof import.meta !== 'undefined' && import.meta.env?.VITE_GEMINI_API_KEY) || "";
+  const apiKey = import.meta.env.VITE_GEMINI_API_KEY || "";
   const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${apiKey}`;
 
   const systemPrompt = `You are an automated university cafeteria entrance compliance and identity inspector.
@@ -297,27 +298,26 @@ function getCurrentMealWindow(windowsConfig) {
 }
 
 // ============================================================================
-// QR CODE IMAGE RENDERER COMPONENT
+// QR CODE IMAGE RENDERER COMPONENT (RETINA SCALING SAFE)
 // ============================================================================
-const QRCodeCanvas = ({ value, size = 120 }) => {
-  const canvasRef = useRef(null);
+const QRCodeCanvas = ({ value, size = 80 }) => {
+  const [qrDataUrl, setQrDataUrl] = useState('');
 
   useEffect(() => {
     let mounted = true;
     const renderQR = async () => {
       try {
         await loadScript('https://cdn.jsdelivr.net/npm/qrcode@1.5.3/build/qrcode.min.js');
-        if (mounted && window.QRCode && canvasRef.current) {
-          window.QRCode.toCanvas(
-            canvasRef.current,
+        if (mounted && window.QRCode) {
+          window.QRCode.toDataURL(
             value,
             {
-              width: size,
+              width: size * 2,
               margin: 1,
               color: { dark: '#0f172a', light: '#ffffff' }
             },
-            (err) => {
-              if (err) console.error(err);
+            (err, url) => {
+              if (!err && mounted) setQrDataUrl(url);
             }
           );
         }
@@ -329,7 +329,25 @@ const QRCodeCanvas = ({ value, size = 120 }) => {
     return () => { mounted = false; };
   }, [value, size]);
 
-  return <canvas ref={canvasRef} className="rounded-lg bg-white p-1 shadow-inner" />;
+  if (!qrDataUrl) {
+    return (
+      <div
+        style={{ width: size, height: size }}
+        className="rounded-lg bg-slate-100 border border-slate-200 flex items-center justify-center text-[10px] font-mono text-slate-400"
+      >
+        QR...
+      </div>
+    );
+  }
+
+  return (
+    <img
+      src={qrDataUrl}
+      alt={`QR ${value}`}
+      style={{ width: size, height: size }}
+      className="rounded-lg bg-white p-1 border border-slate-200 object-contain block shrink-0"
+    />
+  );
 };
 
 // ============================================================================
@@ -366,6 +384,8 @@ export default function App() {
   const [newStudent, setNewStudent] = useState({ id: '', fullName: '', department: '', gender: 'Male', year: '1st', photoUrl: '' });
   const [uploadStatus, setUploadStatus] = useState(null);
   const [toastMsg, setToastMsg] = useState(null);
+  const [isExportingCards, setIsExportingCards] = useState(false);
+  const [exportedSheetPreviewUrl, setExportedSheetPreviewUrl] = useState('');
 
   // Refs for Camera & QR Scanning Loop
   const videoRef = useRef(null);
@@ -1007,6 +1027,107 @@ export default function App() {
     }
   };
 
+  // Generate high-res printable PNG sheet & show iOS-compatible modal + download
+  const handleDownloadCardsSheet = async () => {
+    if (students.length === 0) return;
+    setIsExportingCards(true);
+    try {
+      await loadScript('https://cdn.jsdelivr.net/npm/qrcode@1.5.3/build/qrcode.min.js');
+      const cols = 2;
+      const cardW = 540;
+      const cardH = 220;
+      const pad = 28;
+      const rows = Math.ceil(students.length / cols);
+
+      const canvas = document.createElement('canvas');
+      canvas.width = cols * cardW + (cols + 1) * pad;
+      canvas.height = Math.max(400, rows * cardH + (rows + 1) * pad + 70);
+      const ctx = canvas.getContext('2d');
+
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      ctx.fillStyle = '#0f172a';
+      ctx.font = 'bold 26px sans-serif';
+      ctx.fillText('WACHEMO UNIVERSITY CAFETERIA — STUDENT QR ID CARDS', pad, 46);
+
+      for (let i = 0; i < students.length; i++) {
+        const st = students[i];
+        const col = i % cols;
+        const row = Math.floor(i / cols);
+        const x = pad + col * (cardW + pad);
+        const y = 70 + pad + row * (cardH + pad);
+
+        ctx.fillStyle = '#f8fafc';
+        ctx.fillRect(x, y, cardW, cardH);
+        ctx.strokeStyle = '#94a3b8';
+        ctx.lineWidth = 3;
+        ctx.strokeRect(x, y, cardW, cardH);
+
+        ctx.fillStyle = '#059669';
+        ctx.fillRect(x + 18, y + 32, 92, 110);
+        ctx.fillStyle = '#ffffff';
+        ctx.font = 'bold 34px sans-serif';
+        const initials = (st.fullName || 'ST')
+          .split(' ')
+          .map((n) => n[0])
+          .join('')
+          .slice(0, 2)
+          .toUpperCase();
+        ctx.fillText(initials, x + 38, y + 98);
+
+        ctx.fillStyle = '#047857';
+        ctx.font = 'bold 14px sans-serif';
+        ctx.fillText('WACHEMO UNIV. CAFETERIA', x + 126, y + 48);
+
+        ctx.fillStyle = '#0f172a';
+        ctx.font = 'bold 22px sans-serif';
+        ctx.fillText((st.fullName || '').slice(0, 20), x + 126, y + 82);
+
+        ctx.fillStyle = '#334155';
+        ctx.font = 'bold 18px monospace';
+        ctx.fillText(`ID: ${st.id}`, x + 126, y + 114);
+
+        ctx.fillStyle = '#475569';
+        ctx.font = '15px sans-serif';
+        ctx.fillText(`${st.department || 'General'} • ${st.year || ''}`.slice(0, 28), x + 126, y + 144);
+
+        if (window.QRCode) {
+          const qrUrl = await window.QRCode.toDataURL(st.id, { width: 160, margin: 1 });
+          const qrImg = new Image();
+          await new Promise((res) => {
+            qrImg.onload = res;
+            qrImg.onerror = res;
+            qrImg.src = qrUrl;
+          });
+          ctx.drawImage(qrImg, x + cardW - 168, y + 30, 150, 150);
+        }
+      }
+
+      const sheetDataUrl = canvas.toDataURL('image/png');
+      setExportedSheetPreviewUrl(sheetDataUrl);
+
+      canvas.toBlob((blob) => {
+        if (!blob) return;
+        const blobUrl = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.download = `Wachemo_QR_ID_Cards_${todayKey}.png`;
+        link.href = blobUrl;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        setTimeout(() => URL.revokeObjectURL(blobUrl), 5000);
+      }, 'image/png');
+
+      showToast('QR ID Card Sheet ready!', 'success');
+    } catch (err) {
+      console.error('Export error:', err);
+      showToast('Could not export sheet.', 'error');
+    } finally {
+      setIsExportingCards(false);
+    }
+  };
+
   const filteredStudents = useMemo(() => {
     const q = searchQuery.toLowerCase().trim();
     if (!q) return students;
@@ -1040,6 +1161,49 @@ export default function App() {
           .no-print { display: none !important; }
         }
       `}</style>
+
+      {/* EXPORTED QR SHEET PREVIEW MODAL (100% iOS SAFARI SAVEABLE) */}
+      {exportedSheetPreviewUrl && (
+        <div className="fixed inset-0 z-50 bg-slate-950/90 backdrop-blur-md flex flex-col p-4 no-print">
+          <div className="max-w-3xl w-full mx-auto bg-slate-900 border border-slate-700 rounded-3xl overflow-hidden flex flex-col max-h-[90vh] shadow-2xl">
+            <div className="p-4 border-b border-slate-800 flex items-center justify-between">
+              <div>
+                <h3 className="font-bold text-white text-base">Printable QR ID Sheet Ready</h3>
+                <p className="text-xs text-slate-400">On iPhone: Press &amp; hold the image below $\rightarrow$ Save to Photos</p>
+              </div>
+              <button
+                onClick={() => setExportedSheetPreviewUrl('')}
+                className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-4 overflow-y-auto bg-white flex-1">
+              <img
+                src={exportedSheetPreviewUrl}
+                alt="Printable Wachemo QR ID Cards Sheet"
+                className="w-full h-auto rounded-lg border border-slate-300"
+              />
+            </div>
+            <div className="p-4 border-t border-slate-800 flex justify-end gap-2 bg-slate-900">
+              <a
+                href={exportedSheetPreviewUrl}
+                download={`Wachemo_QR_ID_Cards_${todayKey}.png`}
+                className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm flex items-center gap-2"
+              >
+                <Download className="w-4 h-4" />
+                <span>Save PNG File</span>
+              </a>
+              <button
+                onClick={() => setExportedSheetPreviewUrl('')}
+                className="px-4 py-2.5 rounded-xl bg-slate-800 text-slate-200 font-bold text-sm"
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* GLOBAL FULL-SCREEN GATE FEEDBACK OVERLAY (GREEN / RED) */}
       {gateFeedback && (
@@ -1583,7 +1747,7 @@ export default function App() {
                           <select
                             value={newStudent.gender}
                             onChange={(e) => setNewStudent({ ...newStudent, gender: e.target.value })}
-                            className="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-sm text-white"
+                            className="bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm text-white"
                           >
                             <option value="Male">Male</option>
                             <option value="Female">Female</option>
@@ -1719,16 +1883,32 @@ export default function App() {
                     <div>
                       <h3 className="text-lg font-bold text-white">Printable Student QR ID Cards</h3>
                       <p className="text-xs text-slate-400">
-                        Print or save as PDF to laminate and distribute physical QR cards to students.
+                        Download the high-res sheet to save to Photos/Files or print & laminate for students.
                       </p>
                     </div>
-                    <button
-                      onClick={() => window.print()}
-                      className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm flex items-center gap-2 shadow-lg"
-                    >
-                      <Printer className="w-4 h-4" />
-                      <span>Print / Export PDF Sheet</span>
-                    </button>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        onClick={handleDownloadCardsSheet}
+                        disabled={isExportingCards}
+                        className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold text-sm flex items-center gap-2 shadow-lg"
+                      >
+                        <Download className="w-4 h-4" />
+                        <span>{isExportingCards ? 'Generating Sheet...' : 'Download Sheet (PNG)'}</span>
+                      </button>
+                      <button
+                        onClick={() => {
+                          try {
+                            window.print();
+                          } catch (e) {
+                            showToast('Use Download Sheet (PNG) on mobile Safari', 'info');
+                          }
+                        }}
+                        className="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-sm flex items-center gap-2"
+                      >
+                        <Printer className="w-4 h-4" />
+                        <span>Print</span>
+                      </button>
+                    </div>
                   </div>
 
                   <div
@@ -1738,17 +1918,17 @@ export default function App() {
                     {students.map((st) => (
                       <div
                         key={st.id}
-                        className="bg-white text-slate-900 rounded-2xl p-4 border-2 border-slate-300 shadow-md flex items-center justify-between gap-3"
+                        className="bg-white text-slate-900 rounded-2xl p-3.5 border-2 border-slate-300 shadow-md flex items-center justify-between gap-2.5 overflow-hidden"
                       >
                         <img
                           src={st.photoUrl || getAvatarFallback(st.fullName)}
                           alt={st.fullName}
                           onError={(e) => { e.currentTarget.src = getAvatarFallback(st.fullName); }}
-                          className="w-16 h-20 rounded-xl object-cover border border-slate-300 shrink-0"
+                          className="w-14 h-16 rounded-xl object-cover border border-slate-300 shrink-0"
                         />
                         <div className="min-w-0 flex-1">
-                          <div className="text-[10px] font-black uppercase tracking-widest text-emerald-700">
-                            Wachemo University Cafeteria
+                          <div className="text-[9px] font-black uppercase tracking-wider text-emerald-700 leading-tight">
+                            Wachemo Univ. Cafeteria
                           </div>
                           <div className="text-sm font-black text-slate-900 truncate mt-0.5">
                             {st.fullName}
@@ -1761,7 +1941,7 @@ export default function App() {
                           </div>
                         </div>
                         <div className="shrink-0">
-                          <QRCodeCanvas value={st.id} size={84} />
+                          <QRCodeCanvas value={st.id} size={80} />
                         </div>
                       </div>
                     ))}
