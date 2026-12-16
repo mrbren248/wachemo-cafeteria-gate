@@ -79,41 +79,41 @@ const SAMPLE_STUDENTS = [
   { id: 'WCU150101', fullName: 'Abebe Kebede', department: 'Software Engineering', gender: 'Male', year: '3rd', status: 'Active', photoUrl: '' },
   { id: 'WCU150102', fullName: 'Tigist Hailemariam', department: 'Computer Science', gender: 'Female', year: '2nd', status: 'Active', photoUrl: '' },
   { id: 'WCU150103', fullName: 'Dawit Tadesse', department: 'Civil Engineering', gender: 'Male', year: '4th', status: 'Active', photoUrl: '' },
-  { id: 'WCU150104', fullName: 'Meron Girma', department: 'Medicine', gender: 'Female', year: '3rd', status: 'Active', photoUrl: '' },
-  { id: 'WCU150105', fullName: 'Bereket Alemu', department: 'Electrical Engineering', gender: 'Male', year: '1st', status: 'Active', photoUrl: '' },
-  { id: 'WCU150106', fullName: 'Selamawit Bekele', department: 'Accounting & Finance', gender: 'Female', year: '2nd', status: 'Active', photoUrl: '' }
-];
-
-// Custom Wachemo University Main Gate Archway SVG Emblem
+// Custom Wachemo University Main Gate Emblem (Cantilevered Slanted Wing Architecture)
 const WachemoGateLogo = ({ className = 'w-11 h-11' }) => (
   <svg
     viewBox="0 0 64 64"
     fill="none"
     xmlns="http://www.w3.org/2000/svg"
     className={className}
-    aria-label="Wachemo University Gate Logo"
+    aria-label="Wachemo University Main Gate Logo"
   >
     <defs>
       <linearGradient id="wcuGateBg" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
-        <stop offset="0%" stopColor="#059669" />
-        <stop offset="100%" stopColor="#0f766e" />
+        <stop offset="0%" stopColor="#0f172a" />
+        <stop offset="55%" stopColor="#064e3b" />
+        <stop offset="100%" stopColor="#059669" />
+      </linearGradient>
+      <linearGradient id="wcuWing" x1="10" y1="42" x2="46" y2="12" gradientUnits="userSpaceOnUse">
+        <stop offset="0%" stopColor="#e2e8f0" />
+        <stop offset="100%" stopColor="#ffffff" />
       </linearGradient>
     </defs>
     <rect width="64" height="64" rx="16" fill="url(#wcuGateBg)" />
-    <rect x="2.5" y="2.5" width="59" height="59" rx="13.5" stroke="#ffffff" strokeOpacity="0.22" strokeWidth="1.5" />
-    {/* Crown / Pediment of Wachemo University Main Gate */}
-    <path d="M12 20L32 10L52 20H12Z" fill="#FBBF24" />
-    <rect x="10" y="20" width="44" height="4" rx="1.5" fill="#ffffff" />
-    {/* Left & Right Monumental Gate Pillars */}
-    <rect x="13" y="24" width="7" height="27" rx="1.5" fill="#ffffff" />
-    <rect x="44" y="24" width="7" height="27" rx="1.5" fill="#ffffff" />
-    {/* Central Triumphal Archway */}
-    <path
-      d="M22 51V35C22 29.477 26.477 25 32 25C37.523 25 42 29.477 42 35V51H36V36C36 33.791 34.209 32 32 32C29.791 32 28 33.791 28 36V51H22Z"
-      fill="#ffffff"
-    />
-    {/* Gate Base Steps */}
-    <rect x="9" y="51" width="46" height="3.5" rx="1.5" fill="#FBBF24" />
+    <rect x="2" y="2" width="60" height="60" rx="14" stroke="#ffffff" strokeOpacity="0.22" strokeWidth="1.5" />
+    {/* Iconic Cantilevered Slanted Roof Canopy of Wachemo University Gate */}
+    <path d="M8 36L40 12L48 16L14 40L8 36Z" fill="url(#wcuWing)" />
+    {/* Slanted Structural Monolith Pillar */}
+    <path d="M35 16L48 16L41 44H28L35 16Z" fill="#cbd5e1" />
+    {/* WCU Circular Crest Medallion on the Gate Pillar */}
+    <circle cx="38" cy="27" r="4.2" fill="#059669" stroke="#ffffff" strokeWidth="1.2" />
+    <circle cx="38" cy="27" r="1.6" fill="#FBBF24" />
+    {/* Horizontal Sign Wall ("WACHEMO UNIVERSITY") */}
+    <path d="M27 38H56V44H24L27 38Z" fill="#475569" />
+    <rect x="29" y="40.3" width="24" height="1.5" rx="0.75" fill="#FBBF24" />
+    {/* Curved Plaza & Fountain Base */}
+    <path d="M8 44H56V48C56 49.657 54.657 51 53 51H11C9.343 51 8 49.657 8 48V44Z" fill="#10b981" />
+    <path d="M12 47.5H52" stroke="#ffffff" strokeOpacity="0.45" strokeWidth="1.2" strokeLinecap="round" />
   </svg>
 );
 
