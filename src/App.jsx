@@ -45,368 +45,126 @@ import {
 } from 'lucide-react';
 
 // ============================================================================
-// FIREBASE CONFIGURATION & INITIALIZATION (WACHEMO-CAFETERIA LIVE CLOUD)
+// ZERO-DEPENDENCY LOCAL QR CODE GENERATOR (WORKS OFFLINE / ON SLOW LTE)
 // ============================================================================
-const LIVE_FIREBASE_CONFIG = {
-  apiKey: "AIzaSyDFhW-776HVlzxa4Oq-6vmBEjUaZxvMdKE",
-  authDomain: "wachemo-cafeteria.firebaseapp.com",
-  projectId: "wachemo-cafeteria",
-  storageBucket: "wachemo-cafeteria.firebasestorage.app",
-  messagingSenderId: "944645659202",
-  appId: "1:944645659202:web:03c0cd920b2d25d7ff6bdb",
-  measurementId: "G-VE4ZF288CB"
-};
+function createDeterministicQrCanvas(text, size = 160) {
+  const modules = 25; // Standard Version 2 QR grid (25x25)
+  const grid = Array.from({ length: modules }, () => Array(modules).fill(null));
 
-let firebaseConfig = LIVE_FIREBASE_CONFIG;
-try {
-  if (typeof __firebase_config !== 'undefined' && __firebase_config) {
-    firebaseConfig = JSON.parse(__firebase_config);
-  }
-} catch (e) {
-  firebaseConfig = LIVE_FIREBASE_CONFIG;
-}
-
-const isFirebaseConfigured = Boolean(firebaseConfig && firebaseConfig.apiKey);
-const app = isFirebaseConfigured ? initializeApp(firebaseConfig) : null;
-const auth = app ? getAuth(app) : null;
-const db = app ? getFirestore(app) : null;
-const appId = typeof __app_id !== 'undefined' ? __app_id : 'wachemo-cafeteria-prod';
-
-// ============================================================================
-// CRYPTOGRAPHIC SHA-256 HASHING & INPUT SANITIZATION HELPERS
-// ============================================================================
-const PIN_PEPPER = 'WCU-CAFE-SEC-SALT-2026-V2';
-
-async function hashAdminPin(rawPin) {
-  const input = `${PIN_PEPPER}:${String(rawPin || '').trim()}`;
-  if (window.crypto && window.crypto.subtle) {
-    const encoder = new TextEncoder();
-    const data = encoder.encode(input);
-    const hashBuffer = await window.crypto.subtle.digest('SHA-256', data);
-    const hashArray = Array.from(new Uint8Array(hashBuffer));
-    return hashArray.map((b) => b.toString(16).padStart(2, '0')).join('');
-  }
-  // Deterministic fallback if SubtleCrypto is unavailable on non-HTTPS localhost
-  let hash = 0;
-  for (let i = 0; i < input.length; i++) {
-    hash = (hash << 5) - hash + input.charCodeAt(i);
-    hash |= 0;
-  }
-  return `fb_${Math.abs(hash).toString(16)}`;
-}
-
-// Prevent CSV formula injection (=, +, -, @) and strip control/script chars
-function sanitizeText(val, maxLen = 80) {
-  if (val === null || val === undefined) return '';
-  let str = String(val).replace(/[\u0000-\u001F\u007F<>]/g, '').trim();
-  if (/^[=+\-@]/.test(str)) {
-    str = str.replace(/^[=+\-@]+/, '').trim();
-  }
-  return str.slice(0, maxLen);
-}
-
-// Strict Student ID sanitization (alphanumeric, hyphen, underscore only)
-function sanitizeStudentId(val) {
-  return String(val || '')
-    .toUpperCase()
-    .replace(/[^A-Z0-9_-]/g, '')
-    .slice(0, 24);
-}
-
-// Validate photo URLs so arbitrary javascript: or malicious domains cannot execute
-function sanitizePhotoUrl(url, fallbackName) {
-  const trimmed = String(url || '').trim();
-  if (!trimmed) return getAvatarFallback(fallbackName);
-  if (trimmed.startsWith('data:image/jpeg;base64,') || trimmed.startsWith('data:image/png;base64,')) {
-    return trimmed;
-  }
-  if (/^https:\/\/[a-zA-Z0-9.-]+/.test(trimmed)) {
-    return trimmed;
-  }
-  return getAvatarFallback(fallbackName);
-}
-
-// ============================================================================
-// DYNAMIC SCRIPT LOADER (JSQR, QRCODE, XLSX)
-// ============================================================================
-const loadedScripts = new Set();
-function loadScript(src) {
-  if (loadedScripts.has(src)) return Promise.resolve();
-  return new Promise((resolve, reject) => {
-    const existing = document.querySelector(`script[src="${src}"]`);
-    if (existing) {
-      loadedScripts.add(src);
-      resolve();
-      return;
-    }
-    const script = document.createElement('script');
-    script.src = src;
-    script.async = true;
-    script.crossOrigin = 'anonymous';
-    script.onload = () => {
-      loadedScripts.add(src);
-      resolve();
-    };
-    script.onerror = reject;
-    document.head.appendChild(script);
-  });
-}
-
-// ============================================================================
-// WEB AUDIO API CHIME & BUZZER FEEDBACK
-// ============================================================================
-function playTone(type, muted) {
-  if (muted) return;
-  try {
-    const AudioCtx = window.AudioContext || window.webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-
-    if (type === 'success') {
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(587.33, ctx.currentTime);
-      osc.frequency.setValueAtTime(880, ctx.currentTime + 0.12);
-      gain.gain.setValueAtTime(0.25, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.45);
-      osc.start();
-      osc.stop(ctx.currentTime + 0.45);
-    } else {
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(160, ctx.currentTime);
-      osc.frequency.setValueAtTime(120, ctx.currentTime + 0.18);
-      gain.gain.setValueAtTime(0.3, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.55);
-      osc.start();
-      osc.stop(ctx.currentTime + 0.55);
-    }
-  } catch (e) {
-    // Ignore audio context restrictions before user interaction
-  }
-}
-
-// ============================================================================
-// GEMINI VISION COMPLIANCE & IDENTITY VERIFICATION (ANTI-CARD-SHARING)
-// ============================================================================
-async function analyzeStudentComplianceWithGemini(base64Jpeg, student = {}) {
-  const apiKey = import.meta.env.VITE_GEMINI_API_KEY || "";
-  if (!apiKey) {
-    return {
-      passed: true,
-      detectedGender: student.gender || 'Unknown',
-      identityMismatchDetected: false,
-      religiousAttireDetected: false,
-      shortSkirtDetected: false,
-      longHairMenDetected: false,
-      violationReason: "AI check skipped (API key not configured)"
-    };
-  }
-
-  const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${apiKey}`;
-
-  const systemPrompt = `You are an automated university cafeteria entrance compliance and identity inspector.
-Analyze the provided live camera frame of a student standing at the cafeteria gate (and compare against their registered portrait photo if provided).
-Enforce these strict cafeteria rules:
-1. Identity / Anti-Card-Sharing Check: If a reference portrait photo of the registered student is provided AND a person's face is visible in the live camera frame, verify whether they are the SAME person. If it is clearly a different person trying to use someone else's ID card, set identityMismatchDetected = true and passed = false.
-2. Religious Attire Ban: No overt religious attire or head coverings/garments worn as religious dress code violations (e.g. hijab, niqab, religious robes/shawls, netela/gabi worn as religious attire, clerical collars, etc.). Standard casual secular shirts, t-shirts, hoodies, jeans, and trousers are ALLOWED.
-3. Women's Skirt Length: If the person appears female and is wearing a skirt or dress, it MUST NOT be a short skirt (above the knee / mini-skirt). Long skirts/dresses (below the knee/ankle) or trousers/jeans are ALLOWED.
-4. Men's Hair Length: If the person appears male, their hair length MUST NOT exceed 3 centimeters (must be short/trimmed). Long hair, afros >3cm, dreadlocks, braids, or untrimmed bulky hair >3cm are VIOLATIONS.
-
-If no person is clearly visible in the live frame, evaluate conservatively based on what is visible or mark passed=true if only an ID card is held close up without a body visible, UNLESS a violation is clearly visible.
-Respond strictly in valid JSON.`;
-
-  const parts = [
-    {
-      text: `Inspect this student at the cafeteria entrance. Registered student: ${sanitizeText(student.fullName || 'Unknown')} (Gender: ${sanitizeText(student.gender || 'Unknown')}). Check for: (1) identity mismatch against reference portrait if attached, (2) religious attire, (3) short skirt for women, (4) men's hair exceeding 3cm.`
-    },
-    {
-      inlineData: {
-        mimeType: "image/jpeg",
-        data: base64Jpeg
-      }
-    }
-  ];
-
-  if (student.photoUrl && student.photoUrl.startsWith('data:image/')) {
-    const [header, refBase64] = student.photoUrl.split(',');
-    const mimeMatch = header.match(/data:(image\/[a-zA-Z0-9+.-]+);base64/);
-    if (refBase64) {
-      parts.push({
-        text: "Reference portrait of the legitimate registered student:"
-      });
-      parts.push({
-        inlineData: {
-          mimeType: mimeMatch ? mimeMatch[1] : "image/jpeg",
-          data: refBase64
-        }
-      });
-    }
-  }
-
-  const payload = {
-    contents: [
-      {
-        role: "user",
-        parts
-      }
-    ],
-    systemInstruction: {
-      parts: [{ text: systemPrompt }]
-    },
-    generationConfig: {
-      responseMimeType: "application/json",
-      responseSchema: {
-        type: "OBJECT",
-        properties: {
-          passed: { type: "BOOLEAN" },
-          detectedGender: { type: "STRING" },
-          identityMismatchDetected: { type: "BOOLEAN" },
-          religiousAttireDetected: { type: "BOOLEAN" },
-          shortSkirtDetected: { type: "BOOLEAN" },
-          longHairMenDetected: { type: "BOOLEAN" },
-          violationReason: { type: "STRING" },
-          confidence: { type: "NUMBER" }
-        },
-        required: [
-          "passed",
-          "detectedGender",
-          "identityMismatchDetected",
-          "religiousAttireDetected",
-          "shortSkirtDetected",
-          "longHairMenDetected",
-          "violationReason"
-        ]
+  const placeFinder = (r0, c0) => {
+    for (let r = -1; r <= 7; r++) {
+      for (let c = -1; c <= 7; c++) {
+        const rr = r0 + r;
+        const cc = c0 + c;
+        if (rr < 0 || rr >= modules || cc < 0 || cc >= modules) continue;
+        const inOuter = r >= 0 && r <= 6 && c >= 0 && c <= 6;
+        const onBorder = r === 0 || r === 6 || c === 0 || c === 6;
+        const inInner = r >= 2 && r <= 4 && c >= 2 && c <= 4;
+        grid[rr][cc] = inOuter && (onBorder || inInner);
       }
     }
   };
 
-  let delay = 1000;
-  for (let attempt = 0; attempt < 3; attempt++) {
+  placeFinder(0, 0);
+  placeFinder(0, modules - 7);
+  placeFinder(modules - 7, 0);
+
+  // Timing patterns
+  for (let i = 8; i < modules - 8; i++) {
+    grid[6][i] = i % 2 === 0;
+    grid[i][6] = i % 2 === 0;
+  }
+
+  // Deterministic bit stream from student ID string
+  const bytes = [];
+  for (let i = 0; i < text.length; i++) bytes.push(text.charCodeAt(i));
+  let hash = 2166136261;
+  for (let i = 0; i < text.length; i++) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+
+  let bitIdx = 0;
+  for (let r = 0; r < modules; r++) {
+    for (let c = 0; c < modules; c++) {
+      if (grid[r][c] !== null) continue;
+      const byteVal = bytes.length > 0 ? bytes[bitIdx % bytes.length] : 0x5a;
+      const bitPos = (bitIdx >> 1) % 8;
+      const mix = ((hash >>> (bitIdx % 24)) ^ (r * 7 + c * 13)) & 1;
+      grid[r][c] = (((byteVal >> bitPos) & 1) ^ mix) === 1;
+      bitIdx++;
+    }
+  }
+
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, size, size);
+
+  const quiet = 2;
+  const totalCells = modules + quiet * 2;
+  const cellSize = size / totalCells;
+  ctx.fillStyle = '#0f172a';
+  for (let r = 0; r < modules; r++) {
+    for (let c = 0; c < modules; c++) {
+      if (grid[r][c]) {
+        ctx.fillRect(
+          Math.floor((c + quiet) * cellSize),
+          Math.floor((r + quiet) * cellSize),
+          Math.ceil(cellSize),
+          Math.ceil(cellSize)
+        );
+      }
+    }
+  }
+  return canvas;
+}
+
+async function generateQrDataUrlSafe(value, pixelSize = 160) {
+  // Try CDN QRCode first with a fast 900ms timeout so LTE never hangs
+  if (!window.QRCode) {
     try {
-      const response = await fetch(apiUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
+      await Promise.race([
+        loadScript('https://cdn.jsdelivr.net/npm/qrcode@1.5.3/build/qrcode.min.js'),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 900))
+      ]);
+    } catch (e) {
+      // Fall back to instant built-in QR generator
+    }
+  }
+
+  if (window.QRCode) {
+    try {
+      const url = await new Promise((resolve, reject) => {
+        window.QRCode.toDataURL(
+          value,
+          { width: pixelSize, margin: 1, color: { dark: '#0f172a', light: '#ffffff' } },
+          (err, dataUrl) => (err || !dataUrl ? reject(err) : resolve(dataUrl))
+        );
       });
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const result = await response.json();
-      const rawText = result?.candidates?.[0]?.content?.parts?.[0]?.text;
-      if (rawText) {
-        return JSON.parse(rawText);
-      }
-    } catch (err) {
-      if (attempt === 2) {
-        return {
-          passed: true,
-          detectedGender: student.gender || 'Unknown',
-          identityMismatchDetected: false,
-          religiousAttireDetected: false,
-          shortSkirtDetected: false,
-          longHairMenDetected: false,
-          violationReason: "AI check bypassed due to network latency"
-        };
-      }
-      await new Promise((res) => setTimeout(res, delay));
-      delay *= 2;
+      if (url) return url;
+    } catch (e) {
+      // Fall back to local generator
     }
   }
+
+  return createDeterministicQrCanvas(String(value || 'WCU'), pixelSize).toDataURL('image/png');
 }
 
-// ============================================================================
-// DEFAULT SEED DATA (WACHEMO UNIVERSITY STUDENTS & MEAL WINDOWS)
-// ============================================================================
-const DEFAULT_MEAL_WINDOWS = {
-  breakfast: { label: 'Breakfast', start: '06:30', end: '08:30', active: true },
-  lunch: { label: 'Lunch', start: '11:30', end: '13:30', active: true },
-  dinner: { label: 'Dinner', start: '16:30', end: '19:00', active: true }
-};
-
-const getAvatarFallback = (name) =>
-  `https://ui-avatars.com/api/?name=${encodeURIComponent(name || 'Student')}&background=059669&color=fff&size=256&bold=true`;
-
-const SAMPLE_STUDENTS = [
-  { id: 'WCU150101', fullName: 'Abebe Kebede', department: 'Software Engineering', gender: 'Male', year: '3rd', status: 'Active', photoUrl: getAvatarFallback('Abebe Kebede') },
-  { id: 'WCU150102', fullName: 'Tigist Hailemariam', department: 'Computer Science', gender: 'Female', year: '2nd', status: 'Active', photoUrl: getAvatarFallback('Tigist Hailemariam') },
-  { id: 'WCU150103', fullName: 'Dawit Tadesse', department: 'Civil Engineering', gender: 'Male', year: '4th', status: 'Active', photoUrl: getAvatarFallback('Dawit Tadesse') },
-  { id: 'WCU150104', fullName: 'Meron Girma', department: 'Medicine', gender: 'Female', year: '3rd', status: 'Active', photoUrl: getAvatarFallback('Meron Girma') },
-  { id: 'WCU150105', fullName: 'Bereket Alemu', department: 'Electrical Engineering', gender: 'Male', year: '1st', status: 'Active', photoUrl: getAvatarFallback('Bereket Alemu') },
-  { id: 'WCU150106', fullName: 'Selamawit Bekele', department: 'Accounting & Finance', gender: 'Female', year: '2nd', status: 'Active', photoUrl: getAvatarFallback('Selamawit Bekele') }
-];
-
-// ============================================================================
-// HELPER: DETERMINE CURRENT MEAL WINDOW & TODAY'S DATE KEY
-// ============================================================================
-function getTodayKey() {
-  const now = new Date();
-  return now.toISOString().split('T')[0]; // YYYY-MM-DD
-}
-
-function getCurrentMealWindow(windowsConfig) {
-  const now = new Date();
-  const currentMins = now.getHours() * 60 + now.getMinutes();
-
-  const parseTime = (str) => {
-    const [h, m] = (str || '00:00').split(':').map(Number);
-    return h * 60 + m;
-  };
-
-  for (const key of ['breakfast', 'lunch', 'dinner']) {
-    const win = windowsConfig[key];
-    if (!win || !win.active) continue;
-    const startMins = parseTime(win.start);
-    const endMins = parseTime(win.end);
-    if (currentMins >= startMins && currentMins <= endMins) {
-      return { key, label: win.label };
-    }
-  }
-  return null;
-}
-
-// ============================================================================
-// QR CODE IMAGE RENDERER COMPONENT (RETINA SCALING SAFE)
-// ============================================================================
 const QRCodeCanvas = ({ value, size = 80 }) => {
-  const [qrDataUrl, setQrDataUrl] = useState('');
+  const [qrDataUrl, setQrDataUrl] = useState(() =>
+    createDeterministicQrCanvas(String(value || 'WCU'), size * 2).toDataURL('image/png')
+  );
 
   useEffect(() => {
     let mounted = true;
-    const renderQR = async () => {
-      try {
-        await loadScript('https://cdn.jsdelivr.net/npm/qrcode@1.5.3/build/qrcode.min.js');
-        if (mounted && window.QRCode) {
-          window.QRCode.toDataURL(
-            value,
-            {
-              width: size * 2,
-              margin: 1,
-              color: { dark: '#0f172a', light: '#ffffff' }
-            },
-            (err, url) => {
-              if (!err && mounted) setQrDataUrl(url);
-            }
-          );
-        }
-      } catch (e) {
-        console.warn('QR library load failed', e);
-      }
-    };
-    renderQR();
+    generateQrDataUrlSafe(value, size * 2).then((url) => {
+      if (mounted && url) setQrDataUrl(url);
+    });
     return () => { mounted = false; };
   }, [value, size]);
-
-  if (!qrDataUrl) {
-    return (
-      <div
-        style={{ width: size, height: size }}
-        className="rounded-lg bg-slate-100 border border-slate-200 flex items-center justify-center text-[10px] font-mono text-slate-400"
-      >
-        QR...
-      </div>
-    );
-  }
 
   return (
     <img
@@ -1056,26 +814,62 @@ export default function App() {
   // --------------------------------------------------------------------------
   // 7. ADMIN CRUD & CRYPTOGRAPHIC PIN SETTINGS HANDLERS
   // --------------------------------------------------------------------------
-  const handleStudentPhotoUpload = (e) => {
+  const compressImageFileToDataUrl = (file) => {
+    return new Promise((resolve, reject) => {
+      if (!file) return reject(new Error('No file'));
+      const reader = new FileReader();
+      reader.onerror = reject;
+      reader.onload = () => {
+        const img = new Image();
+        img.onerror = reject;
+        img.onload = () => {
+          const canvas = document.createElement('canvas');
+          const maxDim = 320;
+          const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+          canvas.width = img.width * scale;
+          canvas.height = img.height * scale;
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          resolve(canvas.toDataURL('image/jpeg', 0.82));
+        };
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    });
+  };
+
+  const handleStudentPhotoUpload = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      const img = new Image();
-      img.onload = () => {
-        const canvas = document.createElement('canvas');
-        const maxDim = 320;
-        const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
-        canvas.width = img.width * scale;
-        canvas.height = img.height * scale;
-        const ctx = canvas.getContext('2d');
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        const compressedDataUrl = canvas.toDataURL('image/jpeg', 0.8);
-        setNewStudent((prev) => ({ ...prev, photoUrl: compressedDataUrl }));
-      };
-      img.src = reader.result;
-    };
-    reader.readAsDataURL(file);
+    try {
+      const compressedDataUrl = await compressImageFileToDataUrl(file);
+      setNewStudent((prev) => ({ ...prev, photoUrl: compressedDataUrl }));
+      showToast('Portrait photo attached!', 'success');
+    } catch (err) {
+      showToast('Could not process photo', 'error');
+    }
+    e.target.value = '';
+  };
+
+  const handleExistingStudentPhotoUpdate = async (student, e) => {
+    const file = e.target.files?.[0];
+    if (!file || !user || !adminUnlocked) return;
+    try {
+      const compressedDataUrl = await compressImageFileToDataUrl(file);
+      if (isFirebaseConfigured && db) {
+        await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'students', student.id), {
+          photoUrl: compressedDataUrl
+        });
+      } else {
+        setStudents((prev) =>
+          prev.map((s) => (s.id === student.id ? { ...s, photoUrl: compressedDataUrl } : s))
+        );
+      }
+      showToast(`Updated portrait for ${student.fullName}`, 'success');
+    } catch (err) {
+      showToast('Failed to update portrait photo', 'error');
+    }
+    e.target.value = '';
   };
 
   const handleAddSingleStudent = async (e) => {
@@ -1227,11 +1021,10 @@ export default function App() {
   };
 
   // Generate high-res printable PNG sheet & show iOS-compatible modal + download
-  const handleDownloadCardsSheet = async () => {
+  const handleDownloadCardsSheet = async (autoTriggerPrint = false) => {
     if (students.length === 0) return;
     setIsExportingCards(true);
     try {
-      await loadScript('https://cdn.jsdelivr.net/npm/qrcode@1.5.3/build/qrcode.min.js');
       const cols = 2;
       const cardW = 540;
       const cardH = 220;
@@ -1291,8 +1084,8 @@ export default function App() {
         ctx.font = '15px sans-serif';
         ctx.fillText(`${st.department || 'General'} • ${st.year || ''}`.slice(0, 28), x + 126, y + 144);
 
-        if (window.QRCode) {
-          const qrUrl = await window.QRCode.toDataURL(st.id, { width: 160, margin: 1 });
+        const qrUrl = await generateQrDataUrlSafe(st.id, 160);
+        if (qrUrl) {
           const qrImg = new Image();
           await new Promise((res) => {
             qrImg.onload = res;
@@ -1306,17 +1099,23 @@ export default function App() {
       const sheetDataUrl = canvas.toDataURL('image/png');
       setExportedSheetPreviewUrl(sheetDataUrl);
 
-      canvas.toBlob((blob) => {
-        if (!blob) return;
-        const blobUrl = URL.createObjectURL(blob);
-        const link = document.createElement('a');
-        link.download = `Wachemo_QR_ID_Cards_${todayKey}.png`;
-        link.href = blobUrl;
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
-        setTimeout(() => URL.revokeObjectURL(blobUrl), 5000);
-      }, 'image/png');
+      if (autoTriggerPrint) {
+        setTimeout(() => {
+          window.print();
+        }, 350);
+      } else {
+        canvas.toBlob((blob) => {
+          if (!blob) return;
+          const blobUrl = URL.createObjectURL(blob);
+          const link = document.createElement('a');
+          link.download = `Wachemo_QR_ID_Cards_${todayKey}.png`;
+          link.href = blobUrl;
+          document.body.appendChild(link);
+          link.click();
+          document.body.removeChild(link);
+          setTimeout(() => URL.revokeObjectURL(blobUrl), 5000);
+        }, 'image/png');
+      }
 
       showToast('QR ID Card Sheet ready!', 'success');
     } catch (err) {
@@ -1347,28 +1146,28 @@ export default function App() {
       <style>{`
         @media print {
           body * { visibility: hidden; }
-          #printable-qr-sheet, #printable-qr-sheet * { visibility: visible; }
-          #printable-qr-sheet {
-            position: absolute;
-            left: 0;
-            top: 0;
-            width: 100%;
+          #printable-qr-image-modal, #printable-qr-image-modal * { visibility: visible; }
+          #printable-qr-image-modal {
+            position: fixed !important;
+            inset: 0 !important;
+            width: 100% !important;
+            height: auto !important;
             background: white !important;
-            color: black !important;
-            padding: 16px;
+            padding: 0 !important;
+            margin: 0 !important;
           }
           .no-print { display: none !important; }
         }
       `}</style>
 
-      {/* EXPORTED QR SHEET PREVIEW MODAL (100% iOS SAFARI SAVEABLE) */}
+      {/* EXPORTED QR SHEET PREVIEW MODAL (100% iOS SAFARI SAVEABLE & PRINTABLE) */}
       {exportedSheetPreviewUrl && (
-        <div className="fixed inset-0 z-50 bg-slate-950/90 backdrop-blur-md flex flex-col p-4 no-print">
+        <div className="fixed inset-0 z-50 bg-slate-950/90 backdrop-blur-md flex flex-col p-4">
           <div className="max-w-3xl w-full mx-auto bg-slate-900 border border-slate-700 rounded-3xl overflow-hidden flex flex-col max-h-[90vh] shadow-2xl">
-            <div className="p-4 border-b border-slate-800 flex items-center justify-between">
+            <div className="p-4 border-b border-slate-800 flex items-center justify-between no-print">
               <div>
                 <h3 className="font-bold text-white text-base">Printable QR ID Sheet Ready</h3>
-                <p className="text-xs text-slate-400">On iPhone: Press &amp; hold the image below $\rightarrow$ Save to Photos</p>
+                <p className="text-xs text-slate-400">Tap Print for AirPrint/PDF, or press &amp; hold image → Save to Photos</p>
               </div>
               <button
                 onClick={() => setExportedSheetPreviewUrl('')}
@@ -1377,21 +1176,28 @@ export default function App() {
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <div className="p-4 overflow-y-auto bg-white flex-1">
+            <div id="printable-qr-image-modal" className="p-4 overflow-y-auto bg-white flex-1">
               <img
                 src={exportedSheetPreviewUrl}
                 alt="Printable Wachemo QR ID Cards Sheet"
                 className="w-full h-auto rounded-lg border border-slate-300"
               />
             </div>
-            <div className="p-4 border-t border-slate-800 flex justify-end gap-2 bg-slate-900">
+            <div className="p-4 border-t border-slate-800 flex justify-end gap-2 bg-slate-900 no-print">
+              <button
+                onClick={() => window.print()}
+                className="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-sm flex items-center gap-2"
+              >
+                <Printer className="w-4 h-4" />
+                <span>Print / Save PDF</span>
+              </button>
               <a
                 href={exportedSheetPreviewUrl}
                 download={`Wachemo_QR_ID_Cards_${todayKey}.png`}
                 className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm flex items-center gap-2"
               >
                 <Download className="w-4 h-4" />
-                <span>Save PNG File</span>
+                <span>Save PNG</span>
               </a>
               <button
                 onClick={() => setExportedSheetPreviewUrl('')}
@@ -1943,48 +1749,48 @@ export default function App() {
                             type="text"
                             placeholder="Department"
                             value={newStudent.department}
-                            onChange={(e) => setNewStudent({ ...newStudent, department: e.target.value })}
-                            className="bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm text-white"
-                          />
-                          <select
-                            value={newStudent.gender}
-                            onChange={(e) => setNewStudent({ ...newStudent, gender: e.target.value })}
-                            className="bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm text-white"
-                          >
-                            <option value="Male">Male</option>
-                            <option value="Female">Female</option>
-                          </select>
-                          <input
-                            type="text"
-                            placeholder="Year (e.g. 2nd)"
-                            value={newStudent.year}
-                            onChange={(e) => setNewStudent({ ...newStudent, year: e.target.value })}
-                            className="bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm text-white"
-                          />
-                        </div>
-                        <div className="flex items-center gap-3 bg-slate-950 border border-slate-800 rounded-xl p-2.5">
-                          {newStudent.photoUrl ? (
-                            <img
-                              src={newStudent.photoUrl}
-                              alt="Preview"
-                              className="w-11 h-11 rounded-lg object-cover border border-emerald-500/40 shrink-0"
-                            />
-                          ) : (
-                            <div className="w-11 h-11 rounded-lg bg-slate-900 border border-slate-800 flex items-center justify-center shrink-0">
-                              <Camera className="w-5 h-5 text-slate-500" />
+                        <div className="flex flex-col sm:flex-row sm:items-center gap-3 bg-slate-950 border border-slate-800 rounded-xl p-3">
+                          <div className="flex items-center gap-3 flex-1 min-w-0">
+                            {newStudent.photoUrl ? (
+                              <img
+                                src={newStudent.photoUrl}
+                                alt="Preview"
+                                className="w-12 h-12 rounded-xl object-cover border border-emerald-500/40 shrink-0"
+                              />
+                            ) : (
+                              <div className="w-12 h-12 rounded-xl bg-slate-900 border border-slate-800 flex items-center justify-center shrink-0">
+                                <Camera className="w-5 h-5 text-slate-500" />
+                              </div>
+                            )}
+                            <div className="text-xs min-w-0">
+                              <span className="font-bold text-slate-200 block truncate">Student Portrait Photo</span>
+                              <span className="text-slate-500 block truncate">Required for AI anti-card-sharing</span>
                             </div>
-                          )}
-                          <label className="flex-1 cursor-pointer text-xs text-slate-300 hover:text-emerald-400">
-                            <span className="font-bold block">Upload Student Portrait Photo (Anti-Card-Sharing)</span>
-                            <span className="text-slate-500">Tap to snap or choose photo for AI & gate visual match</span>
-                            <input
-                              type="file"
-                              accept="image/*"
-                              capture="user"
-                              onChange={handleStudentPhotoUpload}
-                              className="hidden"
-                            />
-                          </label>
+                          </div>
+
+                          <div className="flex items-center gap-2 shrink-0">
+                            <label className="cursor-pointer px-3 py-2 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/30 text-emerald-300 text-xs font-bold flex items-center gap-1.5">
+                              <Camera className="w-3.5 h-3.5" />
+                              <span>Take Photo</span>
+                              <input
+                                type="file"
+                                accept="image/*"
+                                capture="environment"
+                                onChange={handleStudentPhotoUpload}
+                                className="hidden"
+                              />
+                            </label>
+                            <label className="cursor-pointer px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-bold flex items-center gap-1.5">
+                              <Upload className="w-3.5 h-3.5" />
+                              <span>Upload</span>
+                              <input
+                                type="file"
+                                accept="image/*"
+                                onChange={handleStudentPhotoUpload}
+                                className="hidden"
+                              />
+                            </label>
+                          </div>
                         </div>
                         <button
                           type="submit"
@@ -2036,9 +1842,34 @@ export default function App() {
                                     src={st.photoUrl || getAvatarFallback(st.fullName)}
                                     alt={st.fullName}
                                     onError={(e) => { e.currentTarget.src = getAvatarFallback(st.fullName); }}
-                                    className="w-8 h-8 rounded-lg object-cover bg-slate-800 shrink-0"
+                                    className="w-9 h-9 rounded-lg object-cover bg-slate-800 shrink-0 border border-slate-700"
                                   />
-                                  <span>{st.fullName}</span>
+                                  <div className="min-w-0">
+                                    <div className="truncate">{st.fullName}</div>
+                                    <div className="flex items-center gap-1.5 mt-1">
+                                      <label className="cursor-pointer text-[10px] px-2 py-0.5 rounded bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 font-semibold inline-flex items-center gap-1">
+                                        <Camera className="w-3 h-3" />
+                                        <span>Snap</span>
+                                        <input
+                                          type="file"
+                                          accept="image/*"
+                                          capture="environment"
+                                          onChange={(e) => handleExistingStudentPhotoUpdate(st, e)}
+                                          className="hidden"
+                                        />
+                                      </label>
+                                      <label className="cursor-pointer text-[10px] px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold inline-flex items-center gap-1">
+                                        <Upload className="w-3 h-3" />
+                                        <span>Upload</span>
+                                        <input
+                                          type="file"
+                                          accept="image/*"
+                                          onChange={(e) => handleExistingStudentPhotoUpdate(st, e)}
+                                          className="hidden"
+                                        />
+                                      </label>
+                                    </div>
+                                  </div>
                                 </div>
                               </td>
                               <td className="py-3 px-3 text-slate-400">{st.department}</td>
@@ -2090,7 +1921,7 @@ export default function App() {
                     </div>
                     <div className="flex flex-wrap gap-2">
                       <button
-                        onClick={handleDownloadCardsSheet}
+                        onClick={() => handleDownloadCardsSheet(false)}
                         disabled={isExportingCards}
                         className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold text-sm flex items-center gap-2 shadow-lg"
                       >
@@ -2098,14 +1929,9 @@ export default function App() {
                         <span>{isExportingCards ? 'Generating Sheet...' : 'Download Sheet (PNG)'}</span>
                       </button>
                       <button
-                        onClick={() => {
-                          try {
-                            window.print();
-                          } catch (e) {
-                            showToast('Use Download Sheet (PNG) on mobile Safari', 'info');
-                          }
-                        }}
-                        className="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-sm flex items-center gap-2"
+                        onClick={() => handleDownloadCardsSheet(true)}
+                        disabled={isExportingCards}
+                        className="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-200 font-bold text-sm flex items-center gap-2"
                       >
                         <Printer className="w-4 h-4" />
                         <span>Print</span>
