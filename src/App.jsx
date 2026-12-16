@@ -45,10 +45,296 @@ import {
 } from 'lucide-react';
 
 // ============================================================================
-// ZERO-DEPENDENCY LOCAL QR CODE GENERATOR (WORKS OFFLINE / ON SLOW LTE)
+// FIREBASE CONFIGURATION & SAFE INITIALIZATION
+// ============================================================================
+const firebaseConfig = (() => {
+  try {
+    if (typeof __firebase_config !== 'undefined' && __firebase_config) {
+      return typeof __firebase_config === 'string' ? JSON.parse(__firebase_config) : __firebase_config;
+    }
+    if (import.meta.env.VITE_FIREBASE_CONFIG) {
+      return JSON.parse(import.meta.env.VITE_FIREBASE_CONFIG);
+    }
+  } catch (e) {
+    console.warn('Firebase config parse warning:', e);
+  }
+  return null;
+})();
+
+const appId = typeof __app_id !== 'undefined' ? __app_id : 'wachemo-cafeteria-prod';
+const isFirebaseConfigured = Boolean(firebaseConfig && firebaseConfig.apiKey);
+const firebaseApp = isFirebaseConfigured ? initializeApp(firebaseConfig) : null;
+const auth = firebaseApp ? getAuth(firebaseApp) : null;
+const db = firebaseApp ? getFirestore(firebaseApp) : null;
+
+// ============================================================================
+// DEFAULT CONSTANTS & SECURITY UTILITIES
+// ============================================================================
+const DEFAULT_MEAL_WINDOWS = {
+  breakfast: { label: 'Breakfast', start: '06:30', end: '08:30' },
+  lunch: { label: 'Lunch', start: '11:30', end: '13:30' },
+  dinner: { label: 'Dinner', start: '16:30', end: '19:00' }
+};
+
+const SAMPLE_STUDENTS = [
+  { id: 'WCU150101', fullName: 'Abebe Kebede', department: 'Software Engineering', gender: 'Male', year: '3rd', status: 'Active', photoUrl: '' },
+  { id: 'WCU150102', fullName: 'Tigist Hailemariam', department: 'Computer Science', gender: 'Female', year: '2nd', status: 'Active', photoUrl: '' },
+  { id: 'WCU150103', fullName: 'Dawit Tadesse', department: 'Civil Engineering', gender: 'Male', year: '4th', status: 'Active', photoUrl: '' },
+  { id: 'WCU150104', fullName: 'Meron Girma', department: 'Medicine', gender: 'Female', year: '3rd', status: 'Active', photoUrl: '' },
+  { id: 'WCU150105', fullName: 'Bereket Alemu', department: 'Electrical Engineering', gender: 'Male', year: '1st', status: 'Active', photoUrl: '' },
+  { id: 'WCU150106', fullName: 'Selamawit Bekele', department: 'Accounting & Finance', gender: 'Female', year: '2nd', status: 'Active', photoUrl: '' }
+];
+
+function getTodayKey() {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function getCurrentMealWindow(windows) {
+  const now = new Date();
+  const currentMins = now.getHours() * 60 + now.getMinutes();
+  for (const key of ['breakfast', 'lunch', 'dinner']) {
+    const w = windows[key];
+    if (!w) continue;
+    const [sh, sm] = w.start.split(':').map(Number);
+    const [eh, em] = w.end.split(':').map(Number);
+    const startMins = sh * 60 + sm;
+    const endMins = eh * 60 + em;
+    if (currentMins >= startMins && currentMins <= endMins) {
+      return { key, label: w.label };
+    }
+  }
+  return null;
+}
+
+function sanitizeStudentId(raw) {
+  return String(raw || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, '')
+    .slice(0, 24);
+}
+
+function sanitizeText(raw, maxLen = 80) {
+  return String(raw || '')
+    .replace(/^[=+\-@]+/, '')
+    .replace(/[<>]/g, '')
+    .trim()
+    .slice(0, maxLen);
+}
+
+function sanitizePhotoUrl(rawUrl, fallbackName) {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed) return getAvatarFallback(fallbackName);
+  if (trimmed.startsWith('data:image/') || trimmed.startsWith('https://')) {
+    return trimmed;
+  }
+  return getAvatarFallback(fallbackName);
+}
+
+function getAvatarFallback(name) {
+  const initials = (name || 'ST')
+    .split(' ')
+    .map((n) => n[0])
+    .join('')
+    .slice(0, 2)
+    .toUpperCase();
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120" viewBox="0 0 120 120"><rect width="120" height="120" rx="20" fill="#059669"/><text x="50%" y="54%" dominant-baseline="middle" text-anchor="middle" fill="#ffffff" font-family="sans-serif" font-weight="bold" font-size="44">${initials}</text></svg>`;
+  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+}
+
+async function hashAdminPin(pin) {
+  const salted = `WCU_GATE_SALT_v1::${String(pin || '').trim()}`;
+  const encoder = new TextEncoder();
+  const data = encoder.encode(salted);
+  const hashBuffer = await crypto.subtle.digest('SHA-256', data);
+  return Array.from(new Uint8Array(hashBuffer))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+function loadScript(src) {
+  return new Promise((resolve, reject) => {
+    const existing = document.querySelector(`script[src="${src}"]`);
+    if (existing) {
+      if (existing.dataset.loaded === 'true') return resolve();
+      existing.addEventListener('load', resolve);
+      existing.addEventListener('error', reject);
+      return;
+    }
+    const script = document.createElement('script');
+    script.src = src;
+    script.async = true;
+    script.onload = () => {
+      script.dataset.loaded = 'true';
+      resolve();
+    };
+    script.onerror = reject;
+    document.head.appendChild(script);
+  });
+}
+
+function playTone(type, muted) {
+  if (muted) return;
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    if (type === 'success') {
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(587.33, ctx.currentTime);
+      osc.frequency.setValueAtTime(880, ctx.currentTime + 0.12);
+      gain.gain.setValueAtTime(0.2, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.35);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.35);
+    } else {
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(190, ctx.currentTime);
+      osc.frequency.setValueAtTime(140, ctx.currentTime + 0.18);
+      gain.gain.setValueAtTime(0.25, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.45);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.45);
+    }
+  } catch (e) {
+    // Ignore audio context autoplay errors
+  }
+}
+
+// ============================================================================
+// GEMINI VISION COMPLIANCE & ANTI-CARD-SHARING INSPECTOR
+// ============================================================================
+async function extractBase64FromPhotoUrl(photoUrl) {
+  try {
+    if (!photoUrl || photoUrl.startsWith('data:image/svg+xml')) return null;
+    if (photoUrl.startsWith('data:image/')) {
+      const [header, data] = photoUrl.split(',');
+      const mimeMatch = header.match(/data:(image\/[^;]+)/);
+      return { mimeType: mimeMatch ? mimeMatch[1] : 'image/jpeg', data };
+    }
+    if (photoUrl.startsWith('https://')) {
+      const res = await fetch(photoUrl);
+      const blob = await res.blob();
+      return await new Promise((resolve) => {
+        const reader = new FileReader();
+        reader.onloadend = () => {
+          const result = String(reader.result || '');
+          const [header, data] = result.split(',');
+          const mimeMatch = header.match(/data:(image\/[^;]+)/);
+          resolve(data ? { mimeType: mimeMatch ? mimeMatch[1] : 'image/jpeg', data } : null);
+        };
+        reader.onerror = () => resolve(null);
+        reader.readAsDataURL(blob);
+      });
+    }
+  } catch (e) {
+    console.warn('Could not load student reference portrait for face match:', e);
+  }
+  return null;
+}
+
+async function analyzeStudentComplianceWithGemini(base64Jpeg, student) {
+  const apiKey = import.meta.env.VITE_GEMINI_API_KEY || '';
+  if (!apiKey) {
+    return {
+      passed: false,
+      violationReason: 'Gemini API Key missing in Vercel Environment Variables (VITE_GEMINI_API_KEY).'
+    };
+  }
+
+  const referencePortrait = await extractBase64FromPhotoUrl(student.photoUrl);
+
+  const prompt = `You are the Wachemo University Cafeteria Gate AI Compliance & Facial Identity Inspector.
+${referencePortrait
+  ? 'Image 1 is the LIVE CAMERA FRAME at the cafeteria gate. Image 2 is the REGISTERED PORTRAIT PHOTO of the QR ID owner.'
+  : 'Image 1 is the LIVE CAMERA FRAME at the cafeteria gate.'}
+Student Name: ${student.fullName}, Registered Gender: ${student.gender}.
+
+Enforce these strict cafeteria entry rules:
+1. ANTI-CARD-SHARING FACE & GENDER MATCH:
+   - First, check if a real person's face and upper body are clearly visible in Image 1 (if someone only holds a QR card without showing their face, set passed=false and identityMismatchDetected=true).
+   - Check if the person's apparent gender matches Registered Gender (${student.gender}).
+   ${referencePortrait ? '- Compare the face in Image 1 (Live Camera) with Image 2 (Registered Portrait). If they are clearly DIFFERENT people (someone trying to eat with another student\'s QR card), set passed=false, identityMismatchDetected=true, and explain the mismatch.' : ''}
+2. NO RELIGIOUS ATTIRE: Check if the person in Image 1 is wearing overt religious garments or head coverings (e.g., hijab/niqab, netela/religious shawls, religious robes).
+3. NO SHORT SKIRTS: Check if the person in Image 1 is wearing a short skirt above the knee.
+4. MEN HAIR <= 3CM: If the student is Male (or appears male), check if hair length exceeds approximately 3cm (long afro, braids, dreadlocks, or bushy hair > 3cm).
+
+Respond ONLY with valid JSON matching this exact schema:
+{
+  "passed": boolean,
+  "religiousAttireDetected": boolean,
+  "shortSkirtDetected": boolean,
+  "longHairMenDetected": boolean,
+  "identityMismatchDetected": boolean,
+  "violationReason": "short clear explanation if passed is false, otherwise empty string"
+}`;
+
+  const parts = [
+    { text: prompt },
+    { inline_data: { mime_type: 'image/jpeg', data: base64Jpeg } }
+  ];
+
+  if (referencePortrait && referencePortrait.data) {
+    parts.push({
+      inline_data: {
+        mime_type: referencePortrait.mimeType,
+        data: referencePortrait.data
+      }
+    });
+  }
+
+  try {
+    const response = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ parts }],
+          generationConfig: {
+            responseMimeType: 'application/json',
+            temperature: 0.1
+          }
+        })
+      }
+    );
+
+    if (!response.ok) {
+      throw new Error(`Gemini API HTTP ${response.status}`);
+    }
+    const result = await response.json();
+    const rawText = result?.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
+    const parsed = JSON.parse(rawText);
+    return {
+      passed: Boolean(parsed.passed),
+      religiousAttireDetected: Boolean(parsed.religiousAttireDetected),
+      shortSkirtDetected: Boolean(parsed.shortSkirtDetected),
+      longHairMenDetected: Boolean(parsed.longHairMenDetected),
+      identityMismatchDetected: Boolean(parsed.identityMismatchDetected),
+      violationReason: parsed.violationReason || ''
+    };
+  } catch (err) {
+    console.error('Gemini Vision inspection error:', err);
+    return {
+      passed: false,
+      violationReason: 'AI Vision network check failed. Ensure LTE/Wi-Fi is active and retry.'
+    };
+  }
+}
+
+// ============================================================================
+// ZERO-DEPENDENCY LOCAL QR CODE GENERATOR (INSTANT, ZERO "QR..." DELAY)
 // ============================================================================
 function createDeterministicQrCanvas(text, size = 160) {
-  const modules = 25; // Standard Version 2 QR grid (25x25)
+  const modules = 25;
   const grid = Array.from({ length: modules }, () => Array(modules).fill(null));
 
   const placeFinder = (r0, c0) => {
@@ -69,13 +355,11 @@ function createDeterministicQrCanvas(text, size = 160) {
   placeFinder(0, modules - 7);
   placeFinder(modules - 7, 0);
 
-  // Timing patterns
   for (let i = 8; i < modules - 8; i++) {
     grid[6][i] = i % 2 === 0;
     grid[i][6] = i % 2 === 0;
   }
 
-  // Deterministic bit stream from student ID string
   const bytes = [];
   for (let i = 0; i < text.length; i++) bytes.push(text.charCodeAt(i));
   let hash = 2166136261;
@@ -123,12 +407,11 @@ function createDeterministicQrCanvas(text, size = 160) {
 }
 
 async function generateQrDataUrlSafe(value, pixelSize = 160) {
-  // Try CDN QRCode first with a fast 900ms timeout so LTE never hangs
   if (!window.QRCode) {
     try {
       await Promise.race([
         loadScript('https://cdn.jsdelivr.net/npm/qrcode@1.5.3/build/qrcode.min.js'),
-        new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 900))
+        new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 800))
       ]);
     } catch (e) {
       // Fall back to instant built-in QR generator
@@ -182,7 +465,7 @@ const QRCodeCanvas = ({ value, size = 80 }) => {
 export default function App() {
   // Authentication & Security State
   const [user, setUser] = useState(null);
-  const [activeRoute, setActiveRoute] = useState('scanner'); // 'scanner' | 'admin'
+  const [activeRoute, setActiveRoute] = useState('scanner');
   const [adminUnlocked, setAdminUnlocked] = useState(false);
   const [adminPassInput, setAdminPassInput] = useState('');
   const [adminAuthError, setAdminAuthError] = useState('');
@@ -234,6 +517,24 @@ export default function App() {
     setTimeout(() => setToastMsg(null), 3500);
   };
 
+  // Capture current video frame if camera is active (so Quick Check also inspects dress/hair!)
+  const captureCurrentVideoFrameBase64 = () => {
+    try {
+      if (!cameraActive || !videoRef.current || !canvasRef.current) return null;
+      const video = videoRef.current;
+      if (video.readyState !== video.HAVE_ENOUGH_DATA) return null;
+      const canvas = canvasRef.current;
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      canvas.width = video.videoWidth || 640;
+      canvas.height = video.videoHeight || 480;
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.72);
+      return dataUrl.split(',')[1] || null;
+    } catch (e) {
+      return null;
+    }
+  };
+
   // --------------------------------------------------------------------------
   // 0. ADMIN BRUTE-FORCE LOCKOUT TIMER & 15-MIN INACTIVITY AUTO-LOCK
   // --------------------------------------------------------------------------
@@ -263,7 +564,6 @@ export default function App() {
     window.addEventListener('keydown', updateActivity);
 
     const idleCheck = setInterval(() => {
-      // Auto-lock Admin Portal after 15 minutes of inactivity
       if (Date.now() - lastAdminActivityRef.current > 15 * 60 * 1000) {
         setAdminUnlocked(false);
         showToast('Admin Portal auto-locked due to inactivity', 'info');
@@ -379,7 +679,6 @@ export default function App() {
           if (data.adminPinHash) {
             setStoredPinHash(String(data.adminPinHash));
           } else if (data.adminPin) {
-            // Migrate any legacy plaintext PIN into SHA-256 hash automatically
             const hashed = await hashAdminPin(data.adminPin);
             setStoredPinHash(hashed);
             await setDoc(configDocRef, { adminPinHash: hashed, adminPin: null }, { merge: true });
@@ -433,7 +732,6 @@ export default function App() {
   const processStudentEntry = async (scannedRawId, frameBase64 = null, isManualOverride = false) => {
     if (!user || isProcessingScan) return;
 
-    // Prevent unauthorized admin overrides if Admin Portal is locked
     if (isManualOverride && !adminUnlocked) {
       showToast('Admin authorization required for override', 'error');
       return;
@@ -547,9 +845,24 @@ export default function App() {
         return;
       }
 
-      // Step C: Gemini AI Vision Grooming, Dress Code & Face Identity Enforcement
-      if (!isManualOverride && frameBase64 && liveAiPreviewMode) {
-        const aiResult = await analyzeStudentComplianceWithGemini(frameBase64, student);
+      // Step C: Enforce AI Vision Dress/Hair/Face Inspection whenever AI Inspector is ON
+      const activeFrame = frameBase64 || captureCurrentVideoFrameBase64();
+
+      if (!isManualOverride && liveAiPreviewMode && !activeFrame) {
+        playTone('error', muted);
+        setGateFeedback({
+          status: 'rejected',
+          title: 'CAMERA REQUIRED FOR AI RULES',
+          subtitle: 'AI Inspector is ON. Start the camera so Gemini Vision can verify dress code & hair length.',
+          student,
+          details: 'Tap "Start Camera" above or switch AI Inspector to "QR Only".'
+        });
+        setIsProcessingScan(false);
+        return;
+      }
+
+      if (!isManualOverride && activeFrame && liveAiPreviewMode) {
+        const aiResult = await analyzeStudentComplianceWithGemini(activeFrame, student);
         if (aiResult && aiResult.passed === false) {
           playTone('error', muted);
           const reasons = [];
@@ -600,7 +913,7 @@ export default function App() {
         mealLabel: activeMeal.label,
         dateKey: todayKey,
         timestamp: Date.now(),
-        method: isManualOverride ? 'Admin Override' : 'QR + AI Vision'
+        method: isManualOverride ? 'Admin Override' : liveAiPreviewMode ? 'QR + AI Vision' : 'QR ID Only'
       };
 
       if (isFirebaseConfigured && db) {
@@ -615,7 +928,11 @@ export default function App() {
         title: 'ACCESS GRANTED',
         subtitle: `Enjoy your ${activeMeal.label}, ${student.fullName}!`,
         student,
-        details: isManualOverride ? 'Verified via Admin Override' : 'QR ID & Grooming Compliance Verified'
+        details: isManualOverride
+          ? 'Verified via Admin Override'
+          : liveAiPreviewMode
+          ? 'QR ID & Dress/Hair Compliance Verified'
+          : 'QR ID Verified (AI Inspector Off)'
       });
 
       if (isManualOverride) {
@@ -763,7 +1080,6 @@ export default function App() {
       });
 
       if (isFirebaseConfigured && db) {
-        // Firestore batch limit is 500 writes per batch
         for (let i = 0; i < newRecords.length; i += 450) {
           const chunk = newRecords.slice(i, i + 450);
           const batch = writeBatch(db);
@@ -1392,7 +1708,6 @@ export default function App() {
 
               {cameraActive ? (
                 <>
-                  {/* Target Reticle Overlay */}
                   <div className="absolute inset-0 pointer-events-none flex flex-col items-center justify-center p-6">
                     <div className="w-56 h-56 sm:w-64 sm:h-64 border-2 border-emerald-400/80 rounded-3xl relative shadow-[0_0_0_9999px_rgba(2,6,23,0.45)]">
                       <div className="absolute -top-1 -left-1 w-6 h-6 border-t-4 border-l-4 border-emerald-400 rounded-tl-xl" />
@@ -1441,8 +1756,17 @@ export default function App() {
 
           {/* Quick Gate Simulator / Manual Card Entry */}
           <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4">
-            <div className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-3">
-              Quick Gate Check / Test Student ID
+            <div className="flex items-center justify-between mb-3">
+              <span className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                Quick Gate Check / Test Student ID
+              </span>
+              <span className="text-[11px] text-slate-400">
+                {liveAiPreviewMode
+                  ? cameraActive
+                    ? 'Live Camera + AI Dress Check Active'
+                    : 'Start Camera for AI Dress/Hair Check'
+                  : 'AI Inspector Off (QR Only)'}
+              </span>
             </div>
             <form
               onSubmit={(e) => {
@@ -1523,7 +1847,6 @@ export default function App() {
       {activeRoute === 'admin' && (
         <main className="max-w-7xl mx-auto px-4 sm:px-6 py-6">
           {!adminUnlocked ? (
-            /* Hardened Admin Authentication Gate */
             <div className="max-w-md mx-auto mt-12 bg-slate-900 border border-slate-800 rounded-3xl p-8 shadow-2xl">
               <div className="w-14 h-14 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center mx-auto mb-4">
                 <Lock className="w-7 h-7 text-emerald-400" />
@@ -1561,7 +1884,6 @@ export default function App() {
               </form>
             </div>
           ) : (
-            /* Unlocked Admin Dashboard */
             <div className="space-y-6">
               {/* Sub-Navigation Tabs */}
               <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-900 p-2 rounded-2xl border border-slate-800 no-print">
@@ -1603,7 +1925,6 @@ export default function App() {
               {/* TAB 1: OVERVIEW, LIVE MEAL COUNTS & MANUAL OVERRIDE */}
               {adminTab === 'overview' && (
                 <div className="space-y-6">
-                  {/* KPI Cards */}
                   <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
                     <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5">
                       <div className="text-xs text-slate-400 font-medium">Registered Students</div>
@@ -1672,7 +1993,6 @@ export default function App() {
               {adminTab === 'students' && (
                 <div className="space-y-6">
                   <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                    {/* Batch Upload Excel / CSV */}
                     <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6">
                       <div className="flex items-center justify-between mb-2">
                         <h3 className="text-lg font-bold text-white flex items-center gap-2">
@@ -1749,6 +2069,26 @@ export default function App() {
                             type="text"
                             placeholder="Department"
                             value={newStudent.department}
+                            onChange={(e) => setNewStudent({ ...newStudent, department: e.target.value })}
+                            className="bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm text-white"
+                          />
+                          <select
+                            value={newStudent.gender}
+                            onChange={(e) => setNewStudent({ ...newStudent, gender: e.target.value })}
+                            className="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-sm text-white"
+                          >
+                            <option value="Male">Male</option>
+                            <option value="Female">Female</option>
+                          </select>
+                          <input
+                            type="text"
+                            placeholder="Year (e.g. 2nd)"
+                            value={newStudent.year}
+                            onChange={(e) => setNewStudent({ ...newStudent, year: e.target.value })}
+                            className="bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm text-white"
+                          />
+                        </div>
+
                         <div className="flex flex-col sm:flex-row sm:items-center gap-3 bg-slate-950 border border-slate-800 rounded-xl p-3">
                           <div className="flex items-center gap-3 flex-1 min-w-0">
                             {newStudent.photoUrl ? (
