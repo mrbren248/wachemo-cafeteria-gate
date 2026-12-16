@@ -1631,22 +1631,26 @@ export default function App() {
       });
 
       if (isFirebaseConfigured && db) {
-        for (let i = 0; i < newRecords.length; i += 450) {
-          const chunk = newRecords.slice(i, i + 450);
-          const batch = writeBatch(db);
-          chunk.forEach((rec) => {
-            const studentRef = doc(db, 'artifacts', appId, 'public', 'data', 'students', rec.id);
-            batch.set(studentRef, rec);
-          });
-          await batch.commit();
+        try {
+          for (let i = 0; i < newRecords.length; i += 450) {
+            const chunk = newRecords.slice(i, i + 450);
+            const batch = writeBatch(db);
+            chunk.forEach((rec) => {
+              const studentRef = doc(db, 'artifacts', appId, 'public', 'data', 'students', rec.id);
+              batch.set(studentRef, rec);
+            });
+            await batch.commit();
+          }
+        } catch (dbErr) {
+          console.error('Firestore batch write error:', dbErr);
+          showToast(`Cloud sync warning: ${dbErr.message || 'Check Firestore rules'}`, 'error');
         }
-      } else {
-        setStudents((prev) => {
-          const map = new Map(prev.map((s) => [s.id, s]));
-          newRecords.forEach((r) => map.set(r.id, r));
-          return Array.from(map.values());
-        });
       }
+      setStudents((prev) => {
+        const map = new Map(prev.map((s) => [s.id, s]));
+        newRecords.forEach((r) => map.set(r.id, r));
+        return Array.from(map.values()).sort((a, b) => (a.fullName || '').localeCompare(b.fullName || ''));
+      });
       setUploadStatus({
         loading: false,
         success: `Successfully registered ${importedCount} students and generated QR ID cards!`
@@ -1691,13 +1695,13 @@ export default function App() {
         img.onerror = reject;
         img.onload = () => {
           const canvas = document.createElement('canvas');
-          const maxDim = 320;
+          const maxDim = 200;
           const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
-          canvas.width = img.width * scale;
-          canvas.height = img.height * scale;
+          canvas.width = Math.max(1, Math.round(img.width * scale));
+          canvas.height = Math.max(1, Math.round(img.height * scale));
           const ctx = canvas.getContext('2d');
           ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-          resolve(canvas.toDataURL('image/jpeg', 0.82));
+          resolve(canvas.toDataURL('image/jpeg', 0.72));
         };
         img.src = reader.result;
       };
@@ -1741,7 +1745,10 @@ export default function App() {
 
   const handleAddSingleStudent = async (e) => {
     e.preventDefault();
-    if (!adminUnlocked || !user) return;
+    if (!adminUnlocked) {
+      showToast('Admin unlock required', 'error');
+      return;
+    }
     const cleanId = sanitizeStudentId(newStudent.id);
     const cleanName = sanitizeText(newStudent.fullName, 60);
     if (!cleanId || !cleanName) {
@@ -1760,15 +1767,21 @@ export default function App() {
       createdAt: Date.now()
     };
     try {
+      // Optimistically add immediately so UI updates without waiting on slow LTE
+      setStudents((prev) =>
+        [record, ...prev.filter((s) => s.id !== cleanId)].sort((a, b) =>
+          (a.fullName || '').localeCompare(b.fullName || '')
+        )
+      );
+      setNewStudent({ id: '', fullName: '', department: '', gender: 'Male', year: '1st', photoUrl: '' });
+
       if (isFirebaseConfigured && db) {
         await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'students', cleanId), record);
-      } else {
-        setStudents((prev) => [record, ...prev.filter((s) => s.id !== cleanId)]);
       }
-      setNewStudent({ id: '', fullName: '', department: '', gender: 'Male', year: '1st', photoUrl: '' });
-      showToast(`Registered ${cleanId}`, 'success');
+      showToast(`Saved & registered ${cleanName} (${cleanId})`, 'success');
     } catch (err) {
-      showToast('Failed to add student', 'error');
+      console.error('Save student error:', err);
+      showToast(`Cloud save error: ${err.message || 'Check Firebase Firestore Rules'}`, 'error');
     }
   };
 
