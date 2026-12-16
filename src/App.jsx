@@ -293,29 +293,48 @@ Respond ONLY with valid JSON matching this exact schema:
   }
 
   try {
-    const response = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': apiKey
-        },
-        body: JSON.stringify({
-          contents: [{ parts }],
-          generationConfig: {
-            responseMimeType: 'application/json',
-            temperature: 0.1
-          }
-        })
-      }
-    );
+    const modelsToTry = [
+      'gemini-3.5-flash-lite',
+      'gemini-3-flash-preview',
+      'gemini-2.5-flash-lite'
+    ];
 
-    if (!response.ok) {
+    let response = null;
+    let lastApiMsg = 'Network/API Key error';
+
+    for (const modelName of modelsToTry) {
+      response = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(apiKey)}`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': apiKey
+          },
+          body: JSON.stringify({
+            contents: [{ parts }],
+            generationConfig: {
+              responseMimeType: 'application/json',
+              temperature: 0.1
+            }
+          })
+        }
+      );
+
+      if (response.ok) break;
+
       const errData = await response.json().catch(() => ({}));
-      const apiMsg = errData?.error?.message || `HTTP ${response.status}`;
-      throw new Error(apiMsg);
+      lastApiMsg = errData?.error?.message || `HTTP ${response.status}`;
+      // Only try fallback model if model is not found / deprecated (404 or 400)
+      if (response.status !== 404 && response.status !== 400) {
+        throw new Error(lastApiMsg);
+      }
     }
+
+    if (!response || !response.ok) {
+      throw new Error(lastApiMsg);
+    }
+
     const result = await response.json();
     const rawText = result?.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
     const parsed = JSON.parse(rawText);
