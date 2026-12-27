@@ -30,6 +30,229 @@ import {
 } from 'lucide-react';
 
 // ============================================================================
+// CORE DATA & HELPERS (WACHEMO UNIVERSITY OFFICIAL INFORMATION)
+// ============================================================================
+const DEFAULT_HERO_IMAGE =
+  'https://images.unsplash.com/photo-1541339907198-e08756dedf3f?auto=format&fit=crop&w=1600&q=85';
+
+const WCU_OFFICIAL_INFO = {
+  mottoEn: 'Let your light shine in the society!',
+  mottoAm: 'ብርሃናችሁ በማህበረሰቡ ውስጥ ይብራ',
+  established: '2012',
+  initialStudents: '538',
+  currentStudents: '30,000+',
+  departments: '73 UG & 73 PG',
+  collegesCount: '7',
+  branchCampus: 'Durame Campus',
+  hospital: 'Nigist Eleni Mohammed Memorial Comprehensive Specialized Hospital',
+  vision:
+    'To be one of the leading universities in Ethiopia in teaching, research, and community service by 2030.',
+  focusAreas: ['Quality Education', 'Applied Research', 'Health & Teaching', 'Agriculture', 'Technology Transfer', 'Peace & Inclusion'],
+  centers: ['Shone', 'Homacho', 'Gimbichu', 'Mudula', 'Halaba'],
+  emails: {
+    general: 'info@wcu.edu.et',
+    registrar: 'registrarpos@wcu.edu.et',
+    ict: 'ict2@wcu.edu.et'
+  },
+  leadership: [
+    { name: 'Dr. Dawit Hayeso', role: 'University President' },
+    { name: 'Sara Shikur (PhD)', role: 'VP for Academic Affairs' },
+    { name: 'Ermias Molito (PhD)', role: 'VP for Research & Community Service' },
+    { name: 'Mr. Zewdie Kifle', role: 'VP for Administration & Development' }
+  ]
+};
+
+const WCU_COLLEGES = [
+  {
+    name: 'College of Engineering & Technology',
+    category: 'Engineering',
+    students: '5,400+',
+    img: 'https://images.unsplash.com/photo-1581092921461-eab62e97a780?auto=format&fit=crop&w=800&q=80',
+    programs: ['Software Engineering', 'Civil Engineering', 'Electrical & Computer Eng.', 'Mechanical Engineering']
+  },
+  {
+    name: 'College of Medicine & Health Sciences',
+    category: 'Health',
+    students: '4,800+',
+    img: 'https://images.unsplash.com/photo-1576091160399-112ba8d25d1d?auto=format&fit=crop&w=800&q=80',
+    programs: ['Doctor of Medicine', 'Public Health', 'Nursing', 'Pharmacy', 'Midwifery']
+  },
+  {
+    name: 'College of Natural & Computational Sciences',
+    category: 'Science',
+    students: '4,100+',
+    img: 'https://images.unsplash.com/photo-1532094349884-543bc11b234d?auto=format&fit=crop&w=800&q=80',
+    programs: ['Computer Science', 'Information Technology', 'Mathematics', 'Physics', 'Chemistry']
+  },
+  {
+    name: 'College of Agricultural Sciences',
+    category: 'Agriculture',
+    students: '3,600+',
+    img: 'https://images.unsplash.com/photo-1500937386664-56d1dfef3854?auto=format&fit=crop&w=800&q=80',
+    programs: ['Plant Science', 'Animal Science', 'Natural Resource Management', 'Horticulture']
+  },
+  {
+    name: 'College of Business & Economics',
+    category: 'Business',
+    students: '4,500+',
+    img: 'https://images.unsplash.com/photo-1454165804606-c3d57bc86b40?auto=format&fit=crop&w=800&q=80',
+    programs: ['Accounting & Finance', 'Management', 'Economics', 'Marketing Management']
+  },
+  {
+    name: 'College of Social Sciences & Humanities',
+    category: 'Social',
+    students: '3,900+',
+    img: 'https://images.unsplash.com/photo-1456513080510-7bf3a84b82f8?auto=format&fit=crop&w=800&q=80',
+    programs: ['English Language & Literature', 'History', 'Geography', 'Sociology', 'Law']
+  },
+  {
+    name: 'College of Education & Behavioral Sciences',
+    category: 'Education',
+    students: '3,200+',
+    img: 'https://images.unsplash.com/photo-1523050854058-8df90110c9f1?auto=format&fit=crop&w=800&q=80',
+    programs: ['Educational Planning', 'Psychology', 'Special Needs Education']
+  }
+];
+
+const WCU_MAP_BUILDINGS = [
+  {
+    id: 'gate',
+    name: 'Wachemo Main Gate',
+    zone: 'South Entrance',
+    pos: [0, 0, 14],
+    hours: 'Open 24 Hours (Security Controlled)',
+    desc: 'The iconic main entrance to Wachemo University Hossana Main Campus with visitor check-in and shuttle stop.',
+    img: 'https://images.unsplash.com/photo-1562774053-701939374585?auto=format&fit=crop&w=900&q=80'
+  },
+  {
+    id: 'admin',
+    name: 'Administration Building',
+    zone: 'Central Plaza',
+    pos: [0, 0, 4],
+    hours: 'Mon–Fri: 8:30 AM – 5:30 PM',
+    desc: 'Houses the Office of the President, Vice Presidents, Registrar, and Finance Directorate.',
+    img: 'https://images.unsplash.com/photo-1541339907198-e08756dedf3f?auto=format&fit=crop&w=900&q=80'
+  },
+  {
+    id: 'library',
+    name: 'Central Library',
+    zone: 'Academic Core',
+    pos: [-10, 0, -4],
+    hours: 'Mon–Sun: 7:00 AM – 10:00 PM',
+    desc: 'Multi-floor digital and print library providing quiet study halls, e-journals, and thesis archives.',
+    img: 'https://images.unsplash.com/photo-1521587760476-6c12a4b040da?auto=format&fit=crop&w=900&q=80'
+  },
+  {
+    id: 'engineering',
+    name: 'Engineering Complex',
+    zone: 'North-West Wing',
+    pos: [-13, 0, -14],
+    hours: 'Mon–Sat: 8:00 AM – 8:00 PM',
+    desc: 'Workshops, CAD studios, and lecture halls for Civil, Mechanical, Electrical, and Software Engineering.',
+    img: 'https://images.unsplash.com/photo-1581092921461-eab62e97a780?auto=format&fit=crop&w=900&q=80'
+  },
+  {
+    id: 'computing',
+    name: 'Computing & Informatics Block',
+    zone: 'East Academic Zone',
+    pos: [11, 0, -4],
+    hours: 'Mon–Sat: 8:00 AM – 9:00 PM',
+    desc: 'Computer labs, ICT Directorate, server room, and research spaces for CS and IT students.',
+    img: 'https://images.unsplash.com/photo-1517694712202-14dd9538aa97?auto=format&fit=crop&w=900&q=80'
+  },
+  {
+    id: 'cafeteria',
+    name: 'Student Cafeteria',
+    zone: 'Student Life Hub',
+    pos: [11, 0, 8],
+    hours: 'Daily: 6:30 AM – 8:00 PM',
+    desc: 'Main dining hall serving breakfast, lunch, and dinner with smart-card attendance verification.',
+    img: 'https://images.unsplash.com/photo-1567521464027-f127ff144326?auto=format&fit=crop&w=900&q=80'
+  },
+  {
+    id: 'dorm',
+    name: 'Student Dormitories',
+    zone: 'North Residential Zone',
+    pos: [2, 0, -15],
+    hours: 'Open 24 Hours (Resident Access)',
+    desc: 'Safe residential blocks with study lounges, Wi-Fi hotspots, and clean water facilities.',
+    img: 'https://images.unsplash.com/photo-1555854877-bab0e564b8d5?auto=format&fit=crop&w=900&q=80'
+  }
+];
+
+const INITIAL_NEWS = [
+  {
+    id: 'n-1',
+    title: 'Wachemo University Launches New Academic Year with 30,000+ Enrolled Scholars',
+    category: 'Announcements',
+    date: 'Dec 20, 2026',
+    summary: 'Hossana Main Campus and Durame Campus officially welcomed new and returning undergraduate and postgraduate students across all 7 colleges.',
+    img: 'https://images.unsplash.com/photo-1523050854058-8df90110c9f1?auto=format&fit=crop&w=900&q=80'
+  },
+  {
+    id: 'n-2',
+    title: 'Annual Applied Research & Community Service Symposium Concludes in Hossana',
+    category: 'Research',
+    date: 'Dec 12, 2026',
+    summary: 'Faculty and postgraduate researchers presented over 60 studies addressing agriculture, public health, and digital innovation in Central Ethiopia.',
+    img: 'https://images.unsplash.com/photo-1532094349884-543bc11b234d?auto=format&fit=crop&w=900&q=80'
+  },
+  {
+    id: 'n-3',
+    title: 'Nigist Eleni Mohammed Memorial Hospital Expands Clinical Training Wing',
+    category: 'Health',
+    date: 'Nov 28, 2026',
+    summary: 'New diagnostic and simulation facilities strengthen hands-on training for Medicine, Nursing, and Public Health students.',
+    img: 'https://images.unsplash.com/photo-1576091160399-112ba8d25d1d?auto=format&fit=crop&w=900&q=80'
+  },
+  {
+    id: 'n-4',
+    title: 'Campus Digitalization: New Online Issue Reporting & Interactive Map Portal',
+    category: 'Innovation',
+    date: 'Nov 15, 2026',
+    summary: 'Students and staff can now navigate campus facilities and submit maintenance or service requests directly to administration.',
+    img: 'https://images.unsplash.com/photo-1517694712202-14dd9538aa97?auto=format&fit=crop&w=900&q=80'
+  }
+];
+
+const UPCOMING_EVENTS = [
+  { day: '15', month: 'JAN', title: 'Semester II Registration Window Opens', loc: 'Registrar Office / Online' },
+  { day: '22', month: 'JAN', title: 'Peace & Tolerance Student Forum', loc: 'Main Auditorium, Hossana' },
+  { day: '05', month: 'FEB', title: 'Innovation & Tech Expo 2027', loc: 'Engineering Complex Plaza' }
+];
+
+const ISSUE_CATEGORIES = [
+  'Dormitory & Housing',
+  'Cafeteria & Food Services',
+  'Water & Electricity',
+  'Wi-Fi / ICT / Network',
+  'Classroom & Lab Equipment',
+  'Campus Security & Safety',
+  'Health Clinic',
+  'Library Services',
+  'Other'
+];
+
+async function hashPin(pin) {
+  const data = new TextEncoder().encode(pin);
+  const hashBuffer = await crypto.subtle.digest('SHA-256', data);
+  return Array.from(new Uint8Array(hashBuffer))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+function WachemoGateLogo({ className = 'w-10 h-10' }) {
+  return (
+    <svg viewBox="0 0 64 64" className={className} fill="none" xmlns="http://www.w3.org/2000/svg">
+      <rect width="64" height="64" rx="10" fill="#0f172a" />
+      <path d="M12 46L30 16H40L26 46H12Z" fill="#0369a1" />
+      <path d="M32 22L52 22L48 30H28L32 22Z" fill="#d97706" />
+      <rect x="10" y="48" width="44" height="4" rx="2" fill="#f8fafc" />
+    </svg>
+  );
+}
+
+// ============================================================================
 // INTERACTIVE CAMPUS MAP & REAL-PHOTO DIRECTORY (FAST, NO-LAG 2D + PHOTOS)
 // ============================================================================
 function WachemoCampusMap3D({ selectedBuildingId, onSelectBuilding, onNavigate }) {
