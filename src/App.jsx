@@ -16,104 +16,107 @@ import {
   AlertTriangle,
   Search,
   Navigation,
-  Users,
   Lock,
   LogOut,
   Plus,
   Trash2,
   Send,
-  Calendar,
   ArrowRight,
   Globe,
   Mail,
-  QrCode,
-  ScanLine,
-  History,
-  FileText,
   ChevronRight
 } from 'lucide-react';
 
 // ============================================================================
-// UTILITY: DYNAMIC SCRIPT LOADER (USED FOR THREE.JS 3D CAMPUS MAP)
+// HELPER UTILITIES (SHA-256, SCRIPT LOADER, BRAND EMBLEM)
 // ============================================================================
+async function hashPin(pin) {
+  const enc = new TextEncoder();
+  const buf = await crypto.subtle.digest('SHA-256', enc.encode(String(pin)));
+  return Array.from(new Uint8Array(buf))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
 function loadScript(src) {
   return new Promise((resolve, reject) => {
     if (document.querySelector(`script[src="${src}"]`)) {
       resolve();
       return;
     }
-    const script = document.createElement('script');
-    script.src = src;
-    script.async = true;
-    script.onload = resolve;
-    script.onerror = reject;
-    document.head.appendChild(script);
+    const s = document.createElement('script');
+    s.src = src;
+    s.async = true;
+    s.onload = () => resolve();
+    s.onerror = () => reject(new Error(`Failed to load ${src}`));
+    document.head.appendChild(s);
   });
 }
 
-// ============================================================================
-// UTILITY: SHA-256 HASHING FOR ADMIN PIN SECURITY
-// ============================================================================
-async function hashPin(text) {
-  const encoder = new TextEncoder();
-  const data = encoder.encode(text);
-  const hashBuffer = await crypto.subtle.digest('SHA-256', data);
-  return Array.from(new Uint8Array(hashBuffer))
-    .map((b) => b.toString(16).padStart(2, '0'))
-    .join('');
-}
-
-// ============================================================================
-// CUSTOM EMBLEM: WACHEMO UNIVERSITY MAIN GATE (SLANTED CANTILEVERED ARCH)
-// ============================================================================
 function WachemoGateLogo({ className = 'w-10 h-10' }) {
   return (
-    <svg
-      viewBox="0 0 120 120"
-      className={className}
-      fill="none"
-      xmlns="http://www.w3.org/2000/svg"
-      aria-label="Wachemo University Main Gate Emblem"
-    >
-      <rect width="120" height="120" rx="24" fill="#064e3b" />
-      <rect x="8" y="8" width="104" height="104" rx="18" stroke="#d97706" strokeWidth="2.5" strokeOpacity="0.6" />
-      {/* Base Sign Wall */}
-      <rect x="14" y="86" width="92" height="10" rx="2" fill="#e2e8f0" />
-      <rect x="14" y="86" width="92" height="2.5" fill="#d97706" />
-      {/* Slanted Cantilevered Concrete Canopy */}
-      <path d="M18 68L82 28L96 34L66 86H46L68 48L24 74L18 68Z" fill="#f8fafc" />
-      {/* Side Monolith Shadow */}
-      <path d="M82 28L96 34L66 86H58L82 28Z" fill="#cbd5e1" />
-      {/* Circular WCU Crest Medallion */}
-      <circle cx="52" cy="60" r="8" fill="#064e3b" stroke="#f59e0b" strokeWidth="2" />
-      <circle cx="52" cy="60" r="3" fill="#f59e0b" />
-      {/* Plaza Steps */}
-      <rect x="26" y="96" width="68" height="4" rx="1" fill="#94a3b8" />
+    <svg viewBox="0 0 64 64" className={className} fill="none" xmlns="http://www.w3.org/2000/svg">
+      <rect width="64" height="64" rx="14" fill="#0f172a" />
+      <path d="M12 46L30 16H40L24 46H12Z" fill="#f8fafc" />
+      <path d="M26 46L42 18L52 22L36 46H26Z" fill="#38bdf8" />
+      <path d="M10 46H54V51H10V46Z" fill="#d97706" />
     </svg>
   );
 }
 
 // ============================================================================
-// CAMPUS DATA: 3D MAP BUILDINGS, COLLEGES, INITIAL NEWS & DEFAULT STUDENTS
+// CAMPUS DATA: 3D MAP BUILDINGS, REAL WCU COLLEGES, NEWS & LEADERSHIP
 // ============================================================================
+const WCU_OFFICIAL_INFO = {
+  mottoEn: 'Let your light shine in the society!',
+  mottoAm: 'ብርሃናችሁ በማህበረሰቡ ውስጥ ይብራ',
+  established: 2012,
+  initialStudents: 538,
+  currentStudents: '30,000+',
+  departments: 73,
+  ugPrograms: 73,
+  pgPrograms: 73,
+  collegesCount: 7,
+  hospital: 'Nigist Eleni Mohammed Memorial Comprehensive Specialized Hospital',
+  branchCampus: 'Durame Campus (Kambata Tambaro Zone, ~60 km from Hossana)',
+  centers: ['Shone Centre', 'Homacho Centre', 'Gimbichu Centre', 'Mudula Centre', 'Halaba Centre'],
+  vision:
+    'To be the leading comprehensive sector university in Ethiopia in academic excellence, research and innovation, and community service by 2030.',
+  focusAreas: ['Agro-processing', 'Medical Tourism', 'Sustainable Energy', 'Integrated Community Development'],
+  emails: {
+    general: 'info@wcu.edu.et',
+    registrar: 'registrarpos@wcu.edu.et',
+    ict: 'ict2@wcu.edu.et'
+  },
+  leadership: [
+    { name: 'Dr. Dawit Hayeso', role: 'President, Wachemo University' },
+    { name: 'Sara Shikur (PhD)', role: 'Vice President for Academic, Research, Technology Transfer & Community Service' },
+    { name: 'Ermias Molito (PhD)', role: 'Administration & Development Vice President' },
+    { name: 'Mr. Zewdie Kifle', role: 'Vice President, Durame Campus' }
+  ]
+};
+
+const DEFAULT_HERO_IMAGE =
+  'https://images.unsplash.com/photo-1541339907198-e08756dedf3f?auto=format&fit=crop&w=1600&q=80';
+
 const WCU_MAP_BUILDINGS = [
   {
     id: 'gate',
     name: 'Wachemo Main Gate',
     zone: 'South Entrance',
     hours: 'Open 24 Hours',
-    color: 0x059669,
+    color: 0x0284c7,
     pos: [0, 0, 14],
     size: [7, 3.2, 2.2],
     img: 'https://images.unsplash.com/photo-1562774053-701939374585?auto=format&fit=crop&w=900&q=80',
-    desc: 'Iconic slanted cantilevered concrete entrance arch welcoming students, faculty, and visitors to the Hossana main campus.'
+    desc: 'Iconic slanted cantilevered concrete entrance arch welcoming students, faculty, and visitors to the peaceful Hossana main campus.'
   },
   {
     id: 'admin',
     name: 'Administration Building',
     zone: 'Central Plaza',
     hours: 'Mon–Fri, 8:00 AM – 5:00 PM',
-    color: 0x064e3b,
+    color: 0x1e293b,
     pos: [0, 0, 4],
     size: [6, 4.2, 4],
     img: 'https://images.unsplash.com/photo-1541339907198-e08756dedf3f?auto=format&fit=crop&w=900&q=80',
@@ -128,14 +131,14 @@ const WCU_MAP_BUILDINGS = [
     pos: [-8, 0, 0],
     size: [5.5, 3.6, 5],
     img: 'https://images.unsplash.com/photo-1521587760476-6c12a4b040da?auto=format&fit=crop&w=900&q=80',
-    desc: 'Multi-story academic library with quiet reading halls, digital journals, and computer study stations.'
+    desc: 'Quiet multi-story academic library with serene reading halls, digital journals, and computer study stations.'
   },
   {
     id: 'engineering',
     name: 'Engineering & Technology Complex',
     zone: 'West Campus',
     hours: 'Mon–Sat, 7:30 AM – 8:00 PM',
-    color: 0x1d4ed8,
+    color: 0x0369a1,
     pos: [-11, 0, -9],
     size: [6.5, 3.8, 4.2],
     img: 'https://images.unsplash.com/photo-1581092918056-0c4c3acd3789?auto=format&fit=crop&w=900&q=80',
@@ -146,7 +149,7 @@ const WCU_MAP_BUILDINGS = [
     name: 'Computing & Informatics Block',
     zone: 'North-West Academic Zone',
     hours: 'Mon–Sat, 8:00 AM – 8:00 PM',
-    color: 0x0f766e,
+    color: 0x334155,
     pos: [-2, 0, -10],
     size: [5.5, 3.5, 4],
     img: 'https://images.unsplash.com/photo-1517694712202-14dd9538aa97?auto=format&fit=crop&w=900&q=80',
@@ -157,7 +160,7 @@ const WCU_MAP_BUILDINGS = [
     name: 'Medicine & Health Sciences',
     zone: 'East Campus',
     hours: 'Daily, 7:00 AM – 9:00 PM',
-    color: 0xbe123c,
+    color: 0x9f1239,
     pos: [9, 0, 1],
     size: [6, 3.8, 4.5],
     img: 'https://images.unsplash.com/photo-1576091160550-2173dba999ef?auto=format&fit=crop&w=900&q=80',
@@ -168,7 +171,7 @@ const WCU_MAP_BUILDINGS = [
     name: 'Main Student Cafeteria',
     zone: 'Student Life District',
     hours: 'Daily: 6:30–8:30, 11:30–13:30, 16:30–19:00',
-    color: 0x047857,
+    color: 0x0ea5e9,
     pos: [8, 0, -9],
     size: [6, 2.8, 5],
     img: 'https://images.unsplash.com/photo-1555396273-367ea4eb4db5?auto=format&fit=crop&w=900&q=80',
@@ -183,7 +186,7 @@ const WCU_MAP_BUILDINGS = [
     pos: [2, 0, -18],
     size: [11, 4.4, 3.6],
     img: 'https://images.unsplash.com/photo-1555854877-bab0e564b8d5?auto=format&fit=crop&w=900&q=80',
-    desc: 'On-campus residential halls with study lounges, water supply, and 24/7 campus security.'
+    desc: 'On-campus residential halls with quiet study lounges, water supply, and 24/7 campus security.'
   }
 ];
 
@@ -191,62 +194,79 @@ const WCU_COLLEGES = [
   {
     name: 'College of Engineering & Technology',
     category: 'Engineering',
-    programs: ['Civil Engineering', 'Electrical & Computer Eng.', 'Mechanical Engineering', 'Architecture'],
-    students: '4,200+'
-  },
-  {
-    name: 'College of Computing & Informatics',
-    category: 'Computing',
-    programs: ['Software Engineering', 'Computer Science', 'Information Systems', 'Data Science'],
-    students: '2,100+'
-  },
-  {
-    name: 'College of Medicine & Health Sciences',
-    category: 'Health',
-    programs: ['Medicine', 'Nursing', 'Pharmacy', 'Public Health', 'Medical Laboratory'],
-    students: '3,400+'
-  },
-  {
-    name: 'College of Business & Economics',
-    category: 'Business',
-    programs: ['Accounting & Finance', 'Management', 'Economics', 'Marketing'],
-    students: '2,900+'
+    programs: ['Civil Engineering', 'Electrical & Computer Eng.', 'Mechanical Engineering', 'Architecture', 'Software Engineering'],
+    students: '5,200+'
   },
   {
     name: 'College of Natural & Computational Sciences',
     category: 'Science',
-    programs: ['Biology', 'Chemistry', 'Physics', 'Mathematics', 'Statistics'],
-    students: '2,300+'
+    programs: ['Computer Science', 'Biology', 'Chemistry', 'Physics', 'Mathematics', 'Statistics'],
+    students: '4,400+'
+  },
+  {
+    name: 'College of Medicine & Health Sciences',
+    category: 'Health',
+    programs: ['Medicine', 'Nursing', 'Pharmacy', 'Public Health', 'Medical Laboratory Science'],
+    students: '4,800+'
+  },
+  {
+    name: 'College of Agricultural Sciences',
+    category: 'Agriculture',
+    programs: ['Plant Science', 'Animal Science', 'Natural Resource Management', 'Agro-processing', 'Rural Development'],
+    students: '3,600+'
+  },
+  {
+    name: 'College of Business & Economics',
+    category: 'Business',
+    programs: ['Accounting & Finance', 'Management', 'Economics', 'Marketing Management'],
+    students: '4,200+'
   },
   {
     name: 'College of Social Sciences & Humanities',
     category: 'Social',
-    programs: ['Law', 'English Language', 'Geography', 'History', 'Sociology'],
-    students: '2,600+'
+    programs: ['History & Heritage Management', 'Sociology', 'Geography', 'English Language', 'Law'],
+    students: '4,500+'
+  },
+  {
+    name: 'College of Education & Behavioral Sciences',
+    category: 'Education',
+    programs: ['Educational Planning & Management', 'Psychology', 'Special Needs Education', 'Pedagogy'],
+    students: '3,300+'
   }
 ];
 
 const INITIAL_NEWS = [
   {
     id: 'n1',
-    title: '2026/27 Academic Year Registration Open',
-    date: 'Dec 20, 2026',
-    category: 'Academics',
-    summary: 'All returning and newly admitted undergraduate students are advised to complete course registration via the Registrar portal before the deadline.'
+    title: 'Wachemo University Partners with Aspire Institute for Global Leadership Program',
+    date: 'Sep 22, 2026',
+    category: 'Partnership',
+    summary:
+      'WCU signed a strategic Memorandum of Understanding (MoU) with the Aspire Institute to launch a global leadership program for students.'
   },
   {
     id: 'n2',
-    title: 'Wachemo University Launches 3D Campus Guide & Issue Portal',
-    date: 'Dec 15, 2026',
-    category: 'Innovation',
-    summary: 'Students and visitors can now search buildings in 3D, get step-by-step walking directions, and report campus maintenance issues online.'
+    title: 'WCU Celebrates 17th Graduation Ceremony — 1,479 Graduates',
+    date: 'Jun 27, 2026',
+    category: 'Graduation',
+    summary:
+      'President Dr. Dawit Hayeso congratulated 1,479 regular, continuing, postgraduate, and specialty graduates at the Hossana main campus.'
   },
   {
     id: 'n3',
-    title: 'Annual Research & Technology Symposium in Hossana',
-    date: 'Dec 10, 2026',
+    title: 'First International Conference Held at Professor Beyene Petros Hall',
+    date: 'May 08, 2026',
     category: 'Research',
-    summary: 'Faculty and postgraduate scholars presented 60+ peer-reviewed studies focused on sustainable agriculture, health systems, and digital infrastructure.'
+    summary:
+      'Scholars gathered under the theme "Building Resilient National Systems in the Era of Broad International Chaos: Multidisciplinary Perspectives."'
+  },
+  {
+    id: 'n4',
+    title: '2018 E.C. Harmony & Campus Beautification Initiative Launched',
+    date: 'Jul 29, 2026',
+    category: 'Community',
+    summary:
+      'Wachemo University officially kicked off the annual campus serenity and tree-planting campaign across the main campus under the theme "Let us plant hope!"'
   }
 ];
 
@@ -339,8 +359,8 @@ function WachemoCampusMap3D({ selectedBuildingId, onSelectBuilding, onNavigate }
     const height = container.clientHeight || 420;
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0xe2e8f0);
-    scene.fog = new THREE.Fog(0xe2e8f0, 38, 85);
+    scene.background = new THREE.Color(0xe0f2fe);
+    scene.fog = new THREE.Fog(0xe0f2fe, 40, 88);
 
     const camera = new THREE.PerspectiveCamera(45, width / height, 0.1, 150);
     let orbitAngle = 0.65;
@@ -362,15 +382,15 @@ function WachemoCampusMap3D({ selectedBuildingId, onSelectBuilding, onNavigate }
     container.innerHTML = '';
     container.appendChild(renderer.domElement);
 
-    scene.add(new THREE.AmbientLight(0xffffff, 0.72));
-    const sun = new THREE.DirectionalLight(0xfffbeb, 0.85);
+    scene.add(new THREE.AmbientLight(0xffffff, 0.78));
+    const sun = new THREE.DirectionalLight(0xfffbeb, 0.8);
     sun.position.set(18, 28, 16);
     sun.castShadow = true;
     scene.add(sun);
 
     const ground = new THREE.Mesh(
       new THREE.PlaneGeometry(70, 70),
-      new THREE.MeshStandardMaterial({ color: 0xdcfce7, roughness: 0.95 })
+      new THREE.MeshStandardMaterial({ color: 0xe7e5e4, roughness: 0.95 })
     );
     ground.rotation.x = -Math.PI / 2;
     ground.receiveShadow = true;
@@ -388,7 +408,7 @@ function WachemoCampusMap3D({ selectedBuildingId, onSelectBuilding, onNavigate }
       const isSelected = b.id === selectedBuildingId;
       const isStart = showDirections && b.id === startBuildingId && b.id !== selectedBuildingId;
       const mat = new THREE.MeshStandardMaterial({
-        color: isSelected ? 0xf59e0b : isStart ? 0x10b981 : b.color,
+        color: isSelected ? 0xd97706 : isStart ? 0x0284c7 : b.color,
         roughness: 0.45,
         metalness: 0.1
       });
@@ -420,19 +440,19 @@ function WachemoCampusMap3D({ selectedBuildingId, onSelectBuilding, onNavigate }
           new THREE.Vector3(eB.pos[0], 0.35, eB.pos[2])
         ];
         const routeGeo = new THREE.BufferGeometry().setFromPoints(points);
-        const routeMat = new THREE.LineBasicMaterial({ color: 0xf59e0b, linewidth: 3 });
+        const routeMat = new THREE.LineBasicMaterial({ color: 0xd97706, linewidth: 3 });
         scene.add(new THREE.Line(routeGeo, routeMat));
 
         const startPin = new THREE.Mesh(
           new THREE.SphereGeometry(0.65, 12, 12),
-          new THREE.MeshStandardMaterial({ color: 0x10b981, emissive: 0x065f46 })
+          new THREE.MeshStandardMaterial({ color: 0x0284c7, emissive: 0x075985 })
         );
         startPin.position.set(sB.pos[0], sB.size[1] + 1.2, sB.pos[2]);
         scene.add(startPin);
 
         const endPin = new THREE.Mesh(
           new THREE.ConeGeometry(0.65, 1.4, 8),
-          new THREE.MeshStandardMaterial({ color: 0xf59e0b, emissive: 0xb45309 })
+          new THREE.MeshStandardMaterial({ color: 0xd97706, emissive: 0x92400e })
         );
         endPin.position.set(eB.pos[0], eB.size[1] + 1.4, eB.pos[2]);
         endPin.rotation.x = Math.PI;
@@ -440,8 +460,8 @@ function WachemoCampusMap3D({ selectedBuildingId, onSelectBuilding, onNavigate }
       }
     }
 
-    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x78350f });
-    const leafMat = new THREE.MeshStandardMaterial({ color: 0x15803d });
+    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x78716c });
+    const leafMat = new THREE.MeshStandardMaterial({ color: 0x64748b });
     [
       [-5, 10], [5, 10], [-14, 4], [14, -4], [-6, -15], [13, -15], [12, 8], [-15, -14]
     ].forEach(([tx, tz]) => {
@@ -516,25 +536,25 @@ function WachemoCampusMap3D({ selectedBuildingId, onSelectBuilding, onNavigate }
   }, [threeReady, viewMode, selectedBuildingId, startBuildingId, showDirections]);
 
   return (
-    <main className="bg-slate-50 text-slate-900 min-h-screen pb-16">
-      <section className="bg-emerald-950 text-white py-10 px-4 sm:px-6">
+    <main className="bg-stone-50 text-slate-900 min-h-screen pb-16">
+      <section className="bg-slate-900 text-white py-10 px-4 sm:px-6">
         <div className="max-w-7xl mx-auto flex flex-wrap items-end justify-between gap-4">
           <div>
-            <p className="text-xs font-bold uppercase tracking-[0.18em] text-amber-300">
+            <p className="text-xs font-bold uppercase tracking-[0.18em] text-sky-300">
               Hossana Main Campus • Interactive Guide
             </p>
             <h1 className="font-serif text-3xl sm:text-4xl font-bold mt-1">
               Wachemo University 3D Campus Map
             </h1>
-            <p className="text-sm text-emerald-100/90 mt-1 max-w-2xl">
+            <p className="text-sm text-slate-300 mt-1 max-w-2xl">
               Search any campus building, inspect real photos, and get instant walking directions with a highlighted 3D path.
             </p>
           </div>
-          <div className="flex items-center bg-emerald-900/70 p-1 rounded-xl border border-emerald-700">
+          <div className="flex items-center bg-slate-800 p-1 rounded-xl border border-slate-700">
             <button
               onClick={() => setViewMode('3d')}
               className={`px-4 py-1.5 rounded-lg text-xs font-bold transition ${
-                viewMode === '3d' ? 'bg-amber-600 text-white' : 'text-emerald-100 hover:text-white'
+                viewMode === '3d' ? 'bg-sky-600 text-white' : 'text-slate-300 hover:text-white'
               }`}
             >
               3D Model View
@@ -542,7 +562,7 @@ function WachemoCampusMap3D({ selectedBuildingId, onSelectBuilding, onNavigate }
             <button
               onClick={() => setViewMode('photo')}
               className={`px-4 py-1.5 rounded-lg text-xs font-bold transition ${
-                viewMode === 'photo' ? 'bg-amber-600 text-white' : 'text-emerald-100 hover:text-white'
+                viewMode === 'photo' ? 'bg-sky-600 text-white' : 'text-slate-300 hover:text-white'
               }`}
             >
               Real Photo View
@@ -553,7 +573,7 @@ function WachemoCampusMap3D({ selectedBuildingId, onSelectBuilding, onNavigate }
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8 grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div className="lg:col-span-2 space-y-4">
-          <div className="bg-white border border-slate-200 rounded-2xl p-3 shadow-sm flex flex-col sm:flex-row gap-2">
+          <div className="bg-white border border-stone-200 rounded-2xl p-3 shadow-sm flex flex-col sm:flex-row gap-2">
             <div className="relative flex-1">
               <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
               <input
@@ -561,22 +581,22 @@ function WachemoCampusMap3D({ selectedBuildingId, onSelectBuilding, onNavigate }
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Search any building, zone, or service (e.g. Library, Cafeteria, Dorm)..."
-                className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-700"
+                className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-stone-50 border border-stone-200 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-600"
               />
             </div>
             {searchQuery && (
               <button
                 onClick={() => setSearchQuery('')}
-                className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-bold text-slate-700 transition"
+                className="px-4 py-2 rounded-xl bg-stone-100 hover:bg-stone-200 text-xs font-bold text-slate-700 transition"
               >
                 Clear
               </button>
             )}
           </div>
 
-          <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm">
+          <div className="bg-white border border-stone-200 rounded-2xl overflow-hidden shadow-sm">
             {viewMode === '3d' ? (
-              <div className="relative h-[420px] sm:h-[480px] w-full bg-slate-200">
+              <div className="relative h-[420px] sm:h-[480px] w-full bg-sky-100">
                 <div ref={containerRef} className="w-full h-full cursor-grab active:cursor-grabbing" />
                 <div className="absolute bottom-3 left-3 right-3 flex items-center justify-between text-[11px] bg-slate-900/80 text-white px-3.5 py-2 rounded-xl backdrop-blur-sm pointer-events-none">
                   <span>
@@ -594,7 +614,7 @@ function WachemoCampusMap3D({ selectedBuildingId, onSelectBuilding, onNavigate }
                   className="w-full h-full object-cover"
                 />
                 <div className="absolute bottom-0 inset-x-0 bg-gradient-to-t from-slate-950/90 to-transparent p-5 text-white">
-                  <div className="text-xs font-bold uppercase tracking-wider text-amber-300">{activeBuilding.zone}</div>
+                  <div className="text-xs font-bold uppercase tracking-wider text-sky-300">{activeBuilding.zone}</div>
                   <div className="font-serif text-2xl font-bold">{activeBuilding.name}</div>
                 </div>
               </div>
@@ -609,8 +629,8 @@ function WachemoCampusMap3D({ selectedBuildingId, onSelectBuilding, onNavigate }
                   onClick={() => onSelectBuilding(b.id)}
                   className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition ${
                     selectedBuildingId === b.id
-                      ? 'bg-emerald-900 text-white border-emerald-900 shadow-sm'
-                      : 'bg-white text-slate-700 border-slate-200 hover:border-emerald-700'
+                      ? 'bg-slate-900 text-white border-slate-900 shadow-sm'
+                      : 'bg-white text-slate-700 border-stone-200 hover:border-sky-600'
                   }`}
                 >
                   {b.name}
@@ -623,31 +643,31 @@ function WachemoCampusMap3D({ selectedBuildingId, onSelectBuilding, onNavigate }
         </div>
 
         <div className="space-y-4">
-          <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm">
+          <div className="bg-white border border-stone-200 rounded-2xl overflow-hidden shadow-sm">
             <img
               src={activeBuilding.img}
               alt={activeBuilding.name}
               className="w-full h-44 object-cover"
             />
             <div className="p-5 space-y-3">
-              <div className="inline-block px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 text-[11px] font-bold">
+              <div className="inline-block px-2.5 py-0.5 rounded-full bg-sky-50 text-sky-800 border border-sky-200 text-[11px] font-bold">
                 {activeBuilding.zone}
               </div>
               <h2 className="font-serif text-2xl font-bold text-slate-900">{activeBuilding.name}</h2>
               <p className="text-sm text-slate-600 leading-relaxed">{activeBuilding.desc}</p>
-              <div className="pt-3 border-t border-slate-100 text-xs text-slate-600 flex items-center gap-2">
-                <Clock className="w-4 h-4 text-emerald-700 shrink-0" />
+              <div className="pt-3 border-t border-stone-100 text-xs text-slate-600 flex items-center gap-2">
+                <Clock className="w-4 h-4 text-sky-700 shrink-0" />
                 <span>{activeBuilding.hours}</span>
               </div>
 
-              <div className="pt-3 border-t border-slate-100 space-y-2.5">
+              <div className="pt-3 border-t border-stone-100 space-y-2.5">
                 <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500">
                   Get Walking Directions From:
                 </label>
                 <select
                   value={startBuildingId}
                   onChange={(e) => setStartBuildingId(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-700"
+                  className="w-full px-3 py-2 rounded-xl bg-stone-50 border border-stone-200 text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-sky-600"
                 >
                   {WCU_MAP_BUILDINGS.map((b) => (
                     <option key={b.id} value={b.id}>
@@ -663,7 +683,7 @@ function WachemoCampusMap3D({ selectedBuildingId, onSelectBuilding, onNavigate }
                   className={`w-full py-2.5 rounded-xl font-bold text-xs flex items-center justify-center gap-2 transition ${
                     showDirections
                       ? 'bg-amber-600 hover:bg-amber-700 text-white'
-                      : 'bg-emerald-800 hover:bg-emerald-900 text-white'
+                      : 'bg-sky-700 hover:bg-sky-800 text-white'
                   }`}
                 >
                   <Navigation className="w-3.5 h-3.5" />
@@ -687,7 +707,7 @@ function WachemoCampusMap3D({ selectedBuildingId, onSelectBuilding, onNavigate }
 
               <button
                 onClick={() => onNavigate('report')}
-                className="w-full mt-2 py-2.5 rounded-xl bg-slate-900 hover:bg-emerald-900 text-white font-bold text-xs transition"
+                className="w-full mt-2 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs transition"
               >
                 Report Issue at This Building
               </button>
@@ -703,20 +723,26 @@ function WachemoCampusMap3D({ selectedBuildingId, onSelectBuilding, onNavigate }
 // MAIN APPLICATION
 // ============================================================================
 export default function App() {
-  // Public Navigation & UI State
   const [activeRoute, setActiveRoute] = useState('home');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [selectedCollegeFilter, setSelectedCollegeFilter] = useState('All');
   const [selectedMapBuildingId, setSelectedMapBuildingId] = useState('gate');
 
-  // Toast Notification State
+  const [heroImageUrl, setHeroImageUrl] = useState(() => {
+    try {
+      return localStorage.getItem('wcu_hero_image_v1') || DEFAULT_HERO_IMAGE;
+    } catch {
+      return DEFAULT_HERO_IMAGE;
+    }
+  });
+  const [heroInputUrl, setHeroInputUrl] = useState(heroImageUrl);
+
   const [toast, setToast] = useState(null);
   const showToast = (message, type = 'success') => {
     setToast({ message, type });
     setTimeout(() => setToast(null), 3500);
   };
 
-  // Persistent Data (News & Campus Issue Reports)
   const [newsList, setNewsList] = useState(() => {
     try {
       const saved = localStorage.getItem('wcu_news_v1');
@@ -747,7 +773,6 @@ export default function App() {
     } catch {}
   }, [reports]);
 
-  // Contact & Issue Report Forms
   const [contactForm, setContactForm] = useState({ name: '', email: '', subject: '', message: '' });
   const [contactSubmitted, setContactSubmitted] = useState(false);
 
@@ -760,7 +785,6 @@ export default function App() {
     description: ''
   });
 
-  // Admin Authentication (SHA-256 PIN Lock)
   const [adminAuthenticated, setAdminAuthenticated] = useState(false);
   const [adminTab, setAdminTab] = useState('reports');
   const [pinInput, setPinInput] = useState('');
@@ -769,12 +793,10 @@ export default function App() {
     return localStorage.getItem('wcu_admin_pin_hash') || '';
   });
 
-  // Admin CMS New News Form
   const [newNews, setNewNews] = useState({ title: '', category: 'Announcements', summary: '' });
   const [newPin, setNewPin] = useState('');
   const [confirmPin, setConfirmPin] = useState('');
 
-  // Handle Admin Unlock
   const handleAdminUnlock = async (e) => {
     e.preventDefault();
     setPinError('');
@@ -809,7 +831,20 @@ export default function App() {
     showToast('Admin PIN updated and encrypted with SHA-256.');
   };
 
-  // Handle Issue Report Submission
+  const handleSaveHeroImage = (e) => {
+    e.preventDefault();
+    const trimmed = heroInputUrl.trim();
+    if (!trimmed) {
+      showToast('Please enter a valid image URL.', 'error');
+      return;
+    }
+    setHeroImageUrl(trimmed);
+    try {
+      localStorage.setItem('wcu_hero_image_v1', trimmed);
+    } catch {}
+    showToast('Campus hero photo updated!');
+  };
+
   const handleSubmitIssue = (e) => {
     e.preventDefault();
     if (!issueForm.studentId.trim() || !issueForm.fullName.trim() || !issueForm.description.trim()) {
@@ -844,7 +879,6 @@ export default function App() {
     showToast('Report deleted.');
   };
 
-  // Handle News Publishing
   const handlePublishNews = (e) => {
     e.preventDefault();
     if (!newNews.title.trim() || !newNews.summary.trim()) {
@@ -875,41 +909,50 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900 font-sans">
-      {/* Toast Notification */}
+    <div className="min-h-screen flex flex-col bg-stone-50 text-slate-900 font-sans">
       {toast && (
         <div
           className={`fixed bottom-5 right-5 z-50 px-5 py-3 rounded-xl shadow-xl text-sm font-semibold flex items-center gap-2 ${
-            toast.type === 'error' ? 'bg-red-700 text-white' : 'bg-emerald-900 text-white'
+            toast.type === 'error' ? 'bg-rose-700 text-white' : 'bg-slate-900 text-white'
           }`}
         >
-          {toast.type === 'error' ? <AlertTriangle className="w-4 h-4" /> : <CheckCircle2 className="w-4 h-4" />}
+          {toast.type === 'error' ? <AlertTriangle className="w-4 h-4" /> : <CheckCircle2 className="w-4 h-4 text-sky-400" />}
           {toast.message}
         </div>
       )}
 
-      {/* ==================================================================== */}
-      {/* TOP UNIVERSITY HEADER                                                */}
-      {/* ==================================================================== */}
-      <header className="sticky top-0 z-40 bg-white/95 backdrop-blur border-b border-slate-200 shadow-sm">
+      {/* Top Official Utility Bar */}
+      <div className="bg-slate-900 text-slate-200 text-[11px] border-b border-slate-800">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-8 flex items-center justify-between gap-2">
+          <div className="truncate font-medium">
+            "{WCU_OFFICIAL_INFO.mottoEn}" <span className="hidden sm:inline text-sky-300/90">• {WCU_OFFICIAL_INFO.mottoAm}</span>
+          </div>
+          <div className="hidden md:flex items-center gap-4 shrink-0">
+            <a href={`mailto:${WCU_OFFICIAL_INFO.emails.general}`} className="hover:text-white">{WCU_OFFICIAL_INFO.emails.general}</a>
+            <a href={`mailto:${WCU_OFFICIAL_INFO.emails.registrar}`} className="hover:text-white">Registrar</a>
+            <a href={`mailto:${WCU_OFFICIAL_INFO.emails.ict}`} className="hover:text-white">ICT Directorate</a>
+          </div>
+        </div>
+      </div>
+
+      {/* Header */}
+      <header className="sticky top-0 z-40 bg-white/95 backdrop-blur border-b border-stone-200 shadow-sm">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
-          {/* Logo & Brand */}
           <button
             onClick={() => navigate('home')}
             className="flex items-center gap-3 text-left shrink-0"
           >
             <WachemoGateLogo className="w-10 h-10 shrink-0" />
             <div>
-              <div className="font-serif font-bold text-emerald-950 text-base sm:text-lg leading-tight">
+              <div className="font-serif font-bold text-slate-900 text-base sm:text-lg leading-tight">
                 Wachemo University
               </div>
-              <div className="text-[10px] font-bold uppercase tracking-wider text-amber-700">
-                Hossana, Ethiopia
+              <div className="text-[10px] font-bold uppercase tracking-wider text-sky-700">
+                Hossana • A Place of Peace & Learning
               </div>
             </div>
           </button>
 
-          {/* Desktop Navigation (Public Only — Scanner & History Restricted to Admin) */}
           <nav className="hidden lg:flex items-center gap-1">
             {[
               { id: 'home', label: 'Home' },
@@ -926,8 +969,8 @@ export default function App() {
                 onClick={() => navigate(item.id)}
                 className={`px-3 py-2 rounded-lg text-xs font-bold transition ${
                   activeRoute === item.id
-                    ? 'bg-emerald-900 text-white'
-                    : 'text-slate-700 hover:bg-emerald-50 hover:text-emerald-900'
+                    ? 'bg-slate-900 text-white'
+                    : 'text-slate-700 hover:bg-sky-50 hover:text-sky-900'
                 }`}
               >
                 {item.label}
@@ -935,18 +978,17 @@ export default function App() {
             ))}
           </nav>
 
-          {/* Right Controls: Staff Login / Mobile Drawer */}
           <div className="flex items-center gap-2">
             <button
               onClick={() => navigate('admin')}
-              className="hidden sm:inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold transition"
+              className="hidden sm:inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-sky-700 hover:bg-sky-800 text-white text-xs font-bold transition"
             >
               <Shield className="w-3.5 h-3.5" />
               Staff Login
             </button>
             <button
               onClick={() => setMobileMenuOpen((p) => !p)}
-              className="lg:hidden p-2 rounded-lg text-slate-700 hover:bg-slate-100"
+              className="lg:hidden p-2 rounded-lg text-slate-700 hover:bg-stone-100"
               aria-label="Toggle Menu"
             >
               {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
@@ -954,9 +996,8 @@ export default function App() {
           </div>
         </div>
 
-        {/* Mobile Drawer */}
         {mobileMenuOpen && (
-          <div className="lg:hidden bg-white border-t border-slate-200 px-4 py-3 space-y-1 shadow-lg">
+          <div className="lg:hidden bg-white border-t border-stone-200 px-4 py-3 space-y-1 shadow-lg">
             {[
               { id: 'home', label: 'Home', icon: Home },
               { id: 'about', label: 'About WCU', icon: Building2 },
@@ -975,8 +1016,8 @@ export default function App() {
                   onClick={() => navigate(item.id)}
                   className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-semibold transition ${
                     activeRoute === item.id
-                      ? 'bg-emerald-900 text-white'
-                      : 'text-slate-700 hover:bg-slate-100'
+                      ? 'bg-slate-900 text-white'
+                      : 'text-slate-700 hover:bg-stone-100'
                   }`}
                 >
                   <Icon className="w-4 h-4" />
@@ -993,34 +1034,37 @@ export default function App() {
       {/* ==================================================================== */}
       {activeRoute === 'home' && (
         <main className="flex-1">
-          {/* Hero Section */}
-          <section className="relative bg-emerald-950 text-white overflow-hidden">
+          <section className="relative bg-slate-900 text-white overflow-hidden">
             <img
-              src="https://images.unsplash.com/photo-1541339907198-e08756dedf3f?auto=format&fit=crop&w=1600&q=80"
-              alt="Wachemo University Campus"
-              className="absolute inset-0 w-full h-full object-cover opacity-25"
+              src={heroImageUrl}
+              alt="Wachemo University Main Campus"
+              className="absolute inset-0 w-full h-full object-cover opacity-35"
             />
-            <div className="relative max-w-7xl mx-auto px-4 sm:px-6 py-20 sm:py-28">
+            <div className="absolute inset-0 bg-gradient-to-r from-slate-950 via-slate-900/85 to-slate-900/35" />
+            <div className="relative max-w-7xl mx-auto px-4 sm:px-6 py-24 sm:py-32">
               <div className="max-w-2xl space-y-5">
-                <span className="inline-block px-3 py-1 rounded-full bg-amber-500/20 border border-amber-400/40 text-amber-300 text-xs font-bold uppercase tracking-wider">
-                  Center of Academic Excellence
+                <span className="inline-block px-3.5 py-1 rounded-full bg-sky-500/20 border border-sky-400/40 text-sky-200 text-xs font-bold uppercase tracking-wider">
+                  Est. {WCU_OFFICIAL_INFO.established} • Hossana, Central Ethiopia
                 </span>
                 <h1 className="font-serif text-4xl sm:text-5xl font-bold leading-tight">
-                  Welcome to Wachemo University
+                  Wachemo University
                 </h1>
-                <p className="text-base sm:text-lg text-emerald-100/90 leading-relaxed">
-                  Empowering Ethiopia’s next generation of engineers, physicians, educators, and innovators from our main campus in Hossana.
+                <p className="text-sm sm:text-base font-medium text-amber-200 italic">
+                  "{WCU_OFFICIAL_INFO.mottoEn}" — {WCU_OFFICIAL_INFO.mottoAm}
+                </p>
+                <p className="text-base text-slate-200 leading-relaxed">
+                  A serene, welcoming center of harmony, peace, and academic excellence. Serving {WCU_OFFICIAL_INFO.currentStudents} students across {WCU_OFFICIAL_INFO.collegesCount} colleges, Durame Campus, and Nigist Eleni Mohammed Memorial Teaching Hospital.
                 </p>
                 <div className="flex flex-wrap gap-3 pt-2">
                   <button
                     onClick={() => navigate('admissions')}
-                    className="px-6 py-3 rounded-lg bg-white hover:bg-slate-100 text-emerald-950 font-bold text-sm shadow transition"
+                    className="px-6 py-3 rounded-lg bg-white hover:bg-stone-100 text-slate-900 font-bold text-sm shadow transition"
                   >
                     Admissions
                   </button>
                   <button
                     onClick={() => navigate('map')}
-                    className="px-6 py-3 rounded-lg bg-emerald-800/90 hover:bg-emerald-700 text-white font-bold text-sm border border-emerald-400/40 shadow transition"
+                    className="px-6 py-3 rounded-lg bg-sky-700 hover:bg-sky-600 text-white font-bold text-sm border border-sky-400/40 shadow transition"
                   >
                     3D Campus Map
                   </button>
@@ -1036,24 +1080,24 @@ export default function App() {
           </section>
 
           {/* Key Stats Strip */}
-          <section className="bg-white border-b border-slate-200">
+          <section className="bg-white border-b border-stone-200">
             <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8 grid grid-cols-2 md:grid-cols-4 gap-6 text-center">
               {[
-                { val: '18,000+', lbl: 'Active Students' },
-                { val: '6', lbl: 'Academic Colleges' },
-                { val: '50+', lbl: 'Degree Programs' },
-                { val: '1,200+', lbl: 'Faculty & Staff' }
+                { val: '30,000+', lbl: 'Active Students' },
+                { val: '7', lbl: 'Official Colleges' },
+                { val: '73 / 73', lbl: 'UG & PG Programs' },
+                { val: '5', lbl: 'Regional Centers' }
               ].map((stat) => (
                 <div key={stat.lbl}>
-                  <div className="font-serif text-3xl font-bold text-emerald-900">{stat.val}</div>
-                  <div className="text-xs font-semibold uppercase tracking-wider text-slate-500 mt-1">{stat.lbl}</div>
+                  <div className="font-serif text-3xl font-bold text-slate-900">{stat.val}</div>
+                  <div className="text-xs font-semibold uppercase tracking-wider text-sky-700 mt-1">{stat.lbl}</div>
                 </div>
               ))}
             </div>
           </section>
 
           {/* Quick Campus Services */}
-          <section className="max-w-7xl mx-auto px-4 sm:px-6 py-14 space-y-8">
+          <section className="max-w-7xl mx-auto px-4 sm:px-6 py-16 space-y-8">
             <div className="text-center max-w-2xl mx-auto">
               <h2 className="font-serif text-3xl font-bold text-slate-900">Campus Portals & Services</h2>
               <p className="text-sm text-slate-600 mt-2">
@@ -1063,30 +1107,30 @@ export default function App() {
             <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
               <button
                 onClick={() => navigate('map')}
-                className="text-left bg-white border border-slate-200 rounded-2xl p-6 shadow-sm hover:shadow-md hover:border-emerald-700 transition group"
+                className="text-left bg-white border border-stone-200 rounded-2xl p-6 shadow-sm hover:shadow-md hover:border-sky-600 transition group"
               >
-                <MapPin className="w-8 h-8 text-emerald-800 mb-3" />
-                <h3 className="font-serif text-xl font-bold group-hover:text-emerald-900">3D Campus Map</h3>
+                <MapPin className="w-8 h-8 text-sky-700 mb-3" />
+                <h3 className="font-serif text-xl font-bold group-hover:text-sky-900">3D Campus Map</h3>
                 <p className="text-sm text-slate-600 mt-1">
                   Explore buildings in 3D, view real photos, and get walking directions from any gate or hall.
                 </p>
               </button>
               <button
                 onClick={() => navigate('academics')}
-                className="text-left bg-white border border-slate-200 rounded-2xl p-6 shadow-sm hover:shadow-md hover:border-emerald-700 transition group"
+                className="text-left bg-white border border-stone-200 rounded-2xl p-6 shadow-sm hover:shadow-md hover:border-sky-600 transition group"
               >
                 <GraduationCap className="w-8 h-8 text-amber-700 mb-3" />
-                <h3 className="font-serif text-xl font-bold group-hover:text-emerald-900">Colleges & Programs</h3>
+                <h3 className="font-serif text-xl font-bold group-hover:text-sky-900">Colleges & Programs</h3>
                 <p className="text-sm text-slate-600 mt-1">
-                  Browse undergraduate and postgraduate degree offerings across all 6 colleges.
+                  Browse undergraduate and postgraduate degree offerings across all 7 colleges.
                 </p>
               </button>
               <button
                 onClick={() => navigate('report')}
-                className="text-left bg-white border border-slate-200 rounded-2xl p-6 shadow-sm hover:shadow-md hover:border-emerald-700 transition group"
+                className="text-left bg-white border border-stone-200 rounded-2xl p-6 shadow-sm hover:shadow-md hover:border-sky-600 transition group"
               >
-                <MessageSquareWarning className="w-8 h-8 text-red-700 mb-3" />
-                <h3 className="font-serif text-xl font-bold group-hover:text-emerald-900">Report Campus Issue</h3>
+                <MessageSquareWarning className="w-8 h-8 text-rose-700 mb-3" />
+                <h3 className="font-serif text-xl font-bold group-hover:text-sky-900">Report Campus Issue</h3>
                 <p className="text-sm text-slate-600 mt-1">
                   Submit dormitory, cafeteria, water, Wi-Fi, or security issues directly to administration.
                 </p>
@@ -1095,22 +1139,22 @@ export default function App() {
           </section>
 
           {/* Latest News Preview */}
-          <section className="bg-slate-100 border-t border-slate-200 py-14">
+          <section className="bg-stone-100 border-t border-stone-200 py-14">
             <div className="max-w-7xl mx-auto px-4 sm:px-6 space-y-6">
               <div className="flex items-center justify-between">
                 <h2 className="font-serif text-2xl sm:text-3xl font-bold text-slate-900">Latest News & Announcements</h2>
                 <button
                   onClick={() => navigate('news')}
-                  className="text-xs font-bold text-emerald-900 hover:underline flex items-center gap-1"
+                  className="text-xs font-bold text-sky-800 hover:underline flex items-center gap-1"
                 >
                   View All <ArrowRight className="w-3.5 h-3.5" />
                 </button>
               </div>
               <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
                 {newsList.slice(0, 3).map((item) => (
-                  <article key={item.id} className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm flex flex-col">
+                  <article key={item.id} className="bg-white border border-stone-200 rounded-2xl p-5 shadow-sm flex flex-col">
                     <div className="flex items-center justify-between text-[11px] font-bold mb-2">
-                      <span className="text-amber-700 uppercase tracking-wider">{item.category}</span>
+                      <span className="text-sky-700 uppercase tracking-wider">{item.category}</span>
                       <span className="text-slate-400">{item.date}</span>
                     </div>
                     <h3 className="font-serif text-lg font-bold text-slate-900 leading-snug">{item.title}</h3>
@@ -1138,26 +1182,42 @@ export default function App() {
       {/* VIEW: ABOUT WACHEMO UNIVERSITY                                       */}
       {/* ==================================================================== */}
       {activeRoute === 'about' && (
-        <main className="flex-1 max-w-5xl mx-auto px-4 sm:px-6 py-12 space-y-8">
+        <main className="flex-1 max-w-6xl mx-auto px-4 sm:px-6 py-12 space-y-10">
           <div className="space-y-3">
-            <p className="text-xs font-bold uppercase tracking-widest text-amber-700">About Our Institution</p>
-            <h1 className="font-serif text-4xl font-bold text-emerald-950">Wachemo University</h1>
-            <p className="text-slate-700 leading-relaxed">
-              Located in Hossana, Central Ethiopia, Wachemo University is a public higher education institution committed to quality instruction, impactful scientific research, and meaningful community engagement.
+            <p className="text-xs font-bold uppercase tracking-widest text-sky-700">About Our Institution</p>
+            <h1 className="font-serif text-4xl font-bold text-slate-900">Wachemo University (WCU)</h1>
+            <p className="text-slate-700 leading-relaxed max-w-3xl">
+              Wachemo University commenced operations in {WCU_OFFICIAL_INFO.established}, admitting {WCU_OFFICIAL_INFO.initialStudents} students across 12 departments under 4 colleges. Today, it serves over {WCU_OFFICIAL_INFO.currentStudents} students in regular and continuing education programs across {WCU_OFFICIAL_INFO.departments} departments and {WCU_OFFICIAL_INFO.collegesCount} colleges, alongside {WCU_OFFICIAL_INFO.branchCampus} and {WCU_OFFICIAL_INFO.hospital}.
             </p>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-2">
-              <h2 className="font-serif text-2xl font-bold text-emerald-900">Our Vision</h2>
-              <p className="text-sm text-slate-600 leading-relaxed">
-                To be one of the leading centers of excellence in teaching, research, and technology transfer in East Africa.
+            <div className="bg-white border border-stone-200 rounded-2xl p-6 shadow-sm space-y-2">
+              <h2 className="font-serif text-2xl font-bold text-slate-900">2030 Vision</h2>
+              <p className="text-sm text-slate-600 leading-relaxed">{WCU_OFFICIAL_INFO.vision}</p>
+            </div>
+            <div className="bg-white border border-stone-200 rounded-2xl p-6 shadow-sm space-y-3">
+              <h2 className="font-serif text-2xl font-bold text-slate-900">Future Focus Areas</h2>
+              <div className="flex flex-wrap gap-2">
+                {WCU_OFFICIAL_INFO.focusAreas.map((area) => (
+                  <span key={area} className="px-3 py-1 rounded-full bg-sky-50 border border-sky-200 text-sky-900 text-xs font-bold">
+                    {area}
+                  </span>
+                ))}
+              </div>
+              <p className="text-xs text-slate-500 pt-1">
+                Centers: {WCU_OFFICIAL_INFO.centers.join(' • ')}
               </p>
             </div>
-            <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-2">
-              <h2 className="font-serif text-2xl font-bold text-emerald-900">Our Mission</h2>
-              <p className="text-sm text-slate-600 leading-relaxed">
-                To produce competent, ethical, and innovative graduates equipped to solve national and global development challenges.
-              </p>
+          </div>
+          <div className="space-y-4">
+            <h2 className="font-serif text-2xl font-bold text-slate-900">University Leadership</h2>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              {WCU_OFFICIAL_INFO.leadership.map((leader) => (
+                <div key={leader.name} className="bg-white border border-stone-200 rounded-2xl p-5 shadow-sm">
+                  <div className="font-serif font-bold text-slate-900">{leader.name}</div>
+                  <div className="text-xs text-sky-800 font-semibold mt-1">{leader.role}</div>
+                </div>
+              ))}
             </div>
           </div>
         </main>
@@ -1170,18 +1230,18 @@ export default function App() {
         <main className="flex-1 max-w-7xl mx-auto px-4 sm:px-6 py-12 space-y-8">
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div>
-              <p className="text-xs font-bold uppercase tracking-widest text-amber-700">Academic Directory</p>
-              <h1 className="font-serif text-4xl font-bold text-emerald-950">Colleges & Programs</h1>
+              <p className="text-xs font-bold uppercase tracking-widest text-sky-700">Academic Directory</p>
+              <h1 className="font-serif text-4xl font-bold text-slate-900">Colleges & Programs</h1>
             </div>
             <div className="flex flex-wrap gap-2">
-              {['All', 'Engineering', 'Computing', 'Health', 'Business', 'Science', 'Social'].map((cat) => (
+              {['All', 'Engineering', 'Science', 'Health', 'Agriculture', 'Business', 'Social', 'Education'].map((cat) => (
                 <button
                   key={cat}
                   onClick={() => setSelectedCollegeFilter(cat)}
                   className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition ${
                     selectedCollegeFilter === cat
-                      ? 'bg-emerald-900 text-white border-emerald-900'
-                      : 'bg-white text-slate-700 border-slate-200 hover:border-emerald-700'
+                      ? 'bg-slate-900 text-white border-slate-900'
+                      : 'bg-white text-slate-700 border-stone-200 hover:border-sky-600'
                   }`}
                 >
                   {cat}
@@ -1191,16 +1251,16 @@ export default function App() {
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
             {WCU_COLLEGES.filter((c) => selectedCollegeFilter === 'All' || c.category === selectedCollegeFilter).map((col) => (
-              <div key={col.name} className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-3">
+              <div key={col.name} className="bg-white border border-stone-200 rounded-2xl p-6 shadow-sm space-y-3">
                 <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-amber-700">{col.category}</span>
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-sky-700">{col.category}</span>
                   <span className="text-xs font-semibold text-slate-500">{col.students} students</span>
                 </div>
                 <h2 className="font-serif text-xl font-bold text-slate-900">{col.name}</h2>
                 <ul className="space-y-1 text-sm text-slate-600">
                   {col.programs.map((p) => (
                     <li key={p} className="flex items-center gap-2">
-                      <ChevronRight className="w-3.5 h-3.5 text-emerald-700" />
+                      <ChevronRight className="w-3.5 h-3.5 text-sky-700" />
                       {p}
                     </li>
                   ))}
@@ -1217,8 +1277,8 @@ export default function App() {
       {activeRoute === 'admissions' && (
         <main className="flex-1 max-w-5xl mx-auto px-4 sm:px-6 py-12 space-y-8">
           <div>
-            <p className="text-xs font-bold uppercase tracking-widest text-amber-700">Join Wachemo University</p>
-            <h1 className="font-serif text-4xl font-bold text-emerald-950 mt-1">Admissions & Enrollment</h1>
+            <p className="text-xs font-bold uppercase tracking-widest text-sky-700">Join Wachemo University</p>
+            <h1 className="font-serif text-4xl font-bold text-slate-900 mt-1">Admissions & Enrollment</h1>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
             {[
@@ -1226,7 +1286,7 @@ export default function App() {
               { step: '02', title: 'Prepare Documents', desc: 'Original Grade 12 transcript, national ID, 4 passport photos, and placement slip.' },
               { step: '03', title: 'Register on Campus', desc: 'Complete biometric ID enrollment and receive your dorm and cafeteria smart card.' }
             ].map((s) => (
-              <div key={s.step} className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-2">
+              <div key={s.step} className="bg-white border border-stone-200 rounded-2xl p-6 shadow-sm space-y-2">
                 <div className="text-2xl font-serif font-bold text-amber-600">{s.step}</div>
                 <h3 className="font-serif text-lg font-bold text-slate-900">{s.title}</h3>
                 <p className="text-sm text-slate-600 leading-relaxed">{s.desc}</p>
@@ -1242,14 +1302,14 @@ export default function App() {
       {activeRoute === 'news' && (
         <main className="flex-1 max-w-5xl mx-auto px-4 sm:px-6 py-12 space-y-8">
           <div>
-            <p className="text-xs font-bold uppercase tracking-widest text-amber-700">Campus Updates</p>
-            <h1 className="font-serif text-4xl font-bold text-emerald-950 mt-1">News & Announcements</h1>
+            <p className="text-xs font-bold uppercase tracking-widest text-sky-700">Campus Updates</p>
+            <h1 className="font-serif text-4xl font-bold text-slate-900 mt-1">News & Announcements</h1>
           </div>
           <div className="space-y-4">
             {newsList.map((item) => (
-              <article key={item.id} className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-2">
+              <article key={item.id} className="bg-white border border-stone-200 rounded-2xl p-6 shadow-sm space-y-2">
                 <div className="flex items-center justify-between text-xs font-bold">
-                  <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
+                  <span className="px-2.5 py-0.5 rounded-full bg-sky-50 text-sky-800 border border-sky-200">
                     {item.category}
                   </span>
                   <span className="text-slate-400">{item.date}</span>
@@ -1268,13 +1328,13 @@ export default function App() {
       {activeRoute === 'report' && (
         <main className="flex-1 max-w-3xl mx-auto px-4 sm:px-6 py-12 space-y-6">
           <div>
-            <p className="text-xs font-bold uppercase tracking-widest text-red-700">Student & Staff Feedback</p>
-            <h1 className="font-serif text-3xl sm:text-4xl font-bold text-emerald-950 mt-1">Report a Campus Issue</h1>
+            <p className="text-xs font-bold uppercase tracking-widest text-rose-700">Student & Staff Feedback</p>
+            <h1 className="font-serif text-3xl sm:text-4xl font-bold text-slate-900 mt-1">Report a Campus Issue</h1>
             <p className="text-sm text-slate-600 mt-1">
               Submit any issue happening across Wachemo University. Your University ID is required so campus administration can follow up.
             </p>
           </div>
-          <form onSubmit={handleSubmitIssue} className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 shadow-sm space-y-4">
+          <form onSubmit={handleSubmitIssue} className="bg-white border border-stone-200 rounded-2xl p-6 sm:p-8 shadow-sm space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">University ID *</label>
@@ -1284,7 +1344,7 @@ export default function App() {
                   value={issueForm.studentId}
                   onChange={(e) => setIssueForm({ ...issueForm, studentId: e.target.value })}
                   placeholder="e.g. WCU1501234"
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-700"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-stone-50 border border-stone-200 text-sm focus:outline-none focus:ring-2 focus:ring-sky-600"
                 />
               </div>
               <div>
@@ -1295,7 +1355,7 @@ export default function App() {
                   value={issueForm.fullName}
                   onChange={(e) => setIssueForm({ ...issueForm, fullName: e.target.value })}
                   placeholder="Enter your full name"
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-700"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-stone-50 border border-stone-200 text-sm focus:outline-none focus:ring-2 focus:ring-sky-600"
                 />
               </div>
             </div>
@@ -1305,7 +1365,7 @@ export default function App() {
                 <select
                   value={issueForm.category}
                   onChange={(e) => setIssueForm({ ...issueForm, category: e.target.value })}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-700"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-stone-50 border border-stone-200 text-sm focus:outline-none focus:ring-2 focus:ring-sky-600"
                 >
                   {ISSUE_CATEGORIES.map((c) => (
                     <option key={c} value={c}>{c}</option>
@@ -1317,7 +1377,7 @@ export default function App() {
                 <select
                   value={issueForm.urgency}
                   onChange={(e) => setIssueForm({ ...issueForm, urgency: e.target.value })}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-700"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-stone-50 border border-stone-200 text-sm focus:outline-none focus:ring-2 focus:ring-sky-600"
                 >
                   <option value="Low">Low</option>
                   <option value="Medium">Medium</option>
@@ -1333,7 +1393,7 @@ export default function App() {
                 value={issueForm.location}
                 onChange={(e) => setIssueForm({ ...issueForm, location: e.target.value })}
                 placeholder="e.g. Dorm Block 4, Room 203"
-                className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-700"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-stone-50 border border-stone-200 text-sm focus:outline-none focus:ring-2 focus:ring-sky-600"
               />
             </div>
             <div>
@@ -1344,12 +1404,12 @@ export default function App() {
                 value={issueForm.description}
                 onChange={(e) => setIssueForm({ ...issueForm, description: e.target.value })}
                 placeholder="Provide clear details so administration can resolve it quickly..."
-                className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-700"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-stone-50 border border-stone-200 text-sm focus:outline-none focus:ring-2 focus:ring-sky-600"
               />
             </div>
             <button
               type="submit"
-              className="w-full py-3 rounded-xl bg-emerald-900 hover:bg-emerald-800 text-white font-bold text-sm flex items-center justify-center gap-2 transition"
+              className="w-full py-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-sm flex items-center justify-center gap-2 transition"
             >
               <Send className="w-4 h-4" />
               Submit Issue Report
@@ -1364,16 +1424,17 @@ export default function App() {
       {activeRoute === 'contact' && (
         <main className="flex-1 max-w-5xl mx-auto px-4 sm:px-6 py-12 grid grid-cols-1 md:grid-cols-2 gap-8">
           <div className="space-y-4">
-            <p className="text-xs font-bold uppercase tracking-widest text-amber-700">Get In Touch</p>
-            <h1 className="font-serif text-4xl font-bold text-emerald-950">Contact WCU</h1>
+            <p className="text-xs font-bold uppercase tracking-widest text-sky-700">Get In Touch</p>
+            <h1 className="font-serif text-4xl font-bold text-slate-900">Contact WCU</h1>
             <p className="text-sm text-slate-600 leading-relaxed">
               Reach out to our main campus administration in Hossana for academic, admissions, or partnership inquiries.
             </p>
             <div className="space-y-3 pt-2 text-sm text-slate-700">
-              <div className="flex items-center gap-3"><MapPin className="w-4 h-4 text-emerald-800" /> P.O. Box 667, Hossana, Central Ethiopia</div>
-              <div className="flex items-center gap-3"><Phone className="w-4 h-4 text-emerald-800" /> +251 46 555 2456</div>
-              <div className="flex items-center gap-3"><Mail className="w-4 h-4 text-emerald-800" /> info@wcu.edu.et</div>
-              <div className="flex items-center gap-3"><Globe className="w-4 h-4 text-emerald-800" /> www.wcu.edu.et</div>
+              <div className="flex items-center gap-3"><MapPin className="w-4 h-4 text-sky-700" /> P.O. Box 667, Hossana, Central Ethiopia</div>
+              <div className="flex items-center gap-3"><Mail className="w-4 h-4 text-sky-700" /> General: {WCU_OFFICIAL_INFO.emails.general}</div>
+              <div className="flex items-center gap-3"><Mail className="w-4 h-4 text-sky-700" /> Registrar: {WCU_OFFICIAL_INFO.emails.registrar}</div>
+              <div className="flex items-center gap-3"><Mail className="w-4 h-4 text-sky-700" /> ICT Directorate: {WCU_OFFICIAL_INFO.emails.ict}</div>
+              <div className="flex items-center gap-3"><Globe className="w-4 h-4 text-sky-700" /> www.wcu.edu.et</div>
             </div>
           </div>
           <form
@@ -1383,10 +1444,10 @@ export default function App() {
               setContactForm({ name: '', email: '', subject: '', message: '' });
               showToast('Your message has been sent.');
             }}
-            className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-4"
+            className="bg-white border border-stone-200 rounded-2xl p-6 shadow-sm space-y-4"
           >
             {contactSubmitted && (
-              <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-bold">
+              <div className="p-3 rounded-xl bg-sky-50 border border-sky-200 text-sky-900 text-xs font-bold">
                 Thank you! We received your message.
               </div>
             )}
@@ -1396,7 +1457,7 @@ export default function App() {
               placeholder="Your Name"
               value={contactForm.name}
               onChange={(e) => setContactForm({ ...contactForm, name: e.target.value })}
-              className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-sm"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-stone-50 border border-stone-200 text-sm"
             />
             <input
               type="email"
@@ -1404,7 +1465,7 @@ export default function App() {
               placeholder="Your Email"
               value={contactForm.email}
               onChange={(e) => setContactForm({ ...contactForm, email: e.target.value })}
-              className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-sm"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-stone-50 border border-stone-200 text-sm"
             />
             <input
               type="text"
@@ -1412,7 +1473,7 @@ export default function App() {
               placeholder="Subject"
               value={contactForm.subject}
               onChange={(e) => setContactForm({ ...contactForm, subject: e.target.value })}
-              className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-sm"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-stone-50 border border-stone-200 text-sm"
             />
             <textarea
               rows={4}
@@ -1420,11 +1481,11 @@ export default function App() {
               placeholder="Message..."
               value={contactForm.message}
               onChange={(e) => setContactForm({ ...contactForm, message: e.target.value })}
-              className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-sm"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-stone-50 border border-stone-200 text-sm"
             />
             <button
               type="submit"
-              className="w-full py-2.5 rounded-xl bg-emerald-900 hover:bg-emerald-800 text-white font-bold text-sm transition"
+              className="w-full py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-sm transition"
             >
               Send Message
             </button>
@@ -1438,14 +1499,14 @@ export default function App() {
       {activeRoute === 'admin' && (
         <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-12">
           {!adminAuthenticated ? (
-            <div className="max-w-md mx-auto bg-white border border-slate-200 rounded-2xl p-8 shadow-sm space-y-5 text-center">
-              <div className="w-12 h-12 rounded-2xl bg-emerald-900 text-white flex items-center justify-center mx-auto">
+            <div className="max-w-md mx-auto bg-white border border-stone-200 rounded-2xl p-8 shadow-sm space-y-5 text-center">
+              <div className="w-12 h-12 rounded-2xl bg-slate-900 text-white flex items-center justify-center mx-auto">
                 <Lock className="w-6 h-6" />
               </div>
               <div>
                 <h1 className="font-serif text-2xl font-bold text-slate-900">Staff & Admin Portal</h1>
                 <p className="text-xs text-slate-500 mt-1">
-                  Enter your encrypted Administrator PIN to access Issue Reports, Website CMS, and Cafeteria Gate Tools.
+                  Enter your encrypted Administrator PIN to access Issue Reports, Website CMS, and Campus Photo Settings.
                 </p>
               </div>
               <form onSubmit={handleAdminUnlock} className="space-y-3 text-left">
@@ -1455,12 +1516,12 @@ export default function App() {
                   value={pinInput}
                   onChange={(e) => setPinInput(e.target.value)}
                   placeholder="Enter Admin PIN..."
-                  className="w-full px-4 py-3 rounded-xl bg-slate-50 border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-700"
+                  className="w-full px-4 py-3 rounded-xl bg-stone-50 border border-stone-200 text-sm focus:outline-none focus:ring-2 focus:ring-sky-600"
                 />
-                {pinError && <p className="text-xs text-red-600 font-semibold">{pinError}</p>}
+                {pinError && <p className="text-xs text-rose-600 font-semibold">{pinError}</p>}
                 <button
                   type="submit"
-                  className="w-full py-3 rounded-xl bg-emerald-900 hover:bg-emerald-800 text-white font-bold text-sm transition"
+                  className="w-full py-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-sm transition"
                 >
                   Unlock Admin Portal
                 </button>
@@ -1470,32 +1531,31 @@ export default function App() {
             <div className="space-y-6">
               <div className="flex flex-wrap items-center justify-between gap-4">
                 <div>
-                  <h1 className="font-serif text-3xl font-bold text-emerald-950">WCU Admin Control Panel</h1>
-                  <p className="text-xs text-slate-500">Manage campus issue reports, website news, and security PIN.</p>
+                  <h1 className="font-serif text-3xl font-bold text-slate-900">WCU Admin Control Panel</h1>
+                  <p className="text-xs text-slate-500">Manage campus issue reports, website news, hero photo, and security PIN.</p>
                 </div>
                 <button
                   onClick={() => setAdminAuthenticated(false)}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-200 hover:bg-slate-300 text-xs font-bold text-slate-800 transition"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-stone-200 hover:bg-stone-300 text-xs font-bold text-slate-800 transition"
                 >
                   <LogOut className="w-3.5 h-3.5" />
                   Lock Portal
                 </button>
               </div>
 
-              {/* Admin Tabs */}
-              <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-3">
+              <div className="flex flex-wrap gap-2 border-b border-stone-200 pb-3">
                 {[
                   { id: 'reports', label: `Issue Reports (${reports.length})` },
                   { id: 'cms', label: 'Website News CMS' },
-                  { id: 'security', label: 'Security & PIN' }
+                  { id: 'security', label: 'Security & Campus Photo' }
                 ].map((t) => (
                   <button
                     key={t.id}
                     onClick={() => setAdminTab(t.id)}
                     className={`px-4 py-2 rounded-xl text-xs font-bold transition ${
                       adminTab === t.id
-                        ? 'bg-emerald-900 text-white'
-                        : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+                        ? 'bg-slate-900 text-white'
+                        : 'bg-white border border-stone-200 text-slate-700 hover:bg-stone-50'
                     }`}
                   >
                     {t.label}
@@ -1503,16 +1563,15 @@ export default function App() {
                 ))}
               </div>
 
-              {/* Tab: Issue Reports Inbox */}
               {adminTab === 'reports' && (
                 <div className="space-y-4">
                   {reports.length === 0 ? (
-                    <div className="bg-white border border-slate-200 rounded-2xl p-10 text-center text-sm text-slate-500">
+                    <div className="bg-white border border-stone-200 rounded-2xl p-10 text-center text-sm text-slate-500">
                       No campus issue reports submitted yet.
                     </div>
                   ) : (
                     reports.map((r) => (
-                      <div key={r.id} className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm space-y-3">
+                      <div key={r.id} className="bg-white border border-stone-200 rounded-2xl p-5 shadow-sm space-y-3">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex items-center gap-2">
                             <span className="text-xs font-bold text-slate-400">{r.id}</span>
@@ -1521,8 +1580,8 @@ export default function App() {
                             </span>
                             <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
                               r.status === 'Resolved'
-                                ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                                : 'bg-red-50 text-red-700 border border-red-200'
+                                ? 'bg-sky-50 text-sky-800 border border-sky-200'
+                                : 'bg-rose-50 text-rose-700 border border-rose-200'
                             }`}>
                               {r.status}
                             </span>
@@ -1536,7 +1595,7 @@ export default function App() {
                           {r.location && <span><strong>Location:</strong> {r.location}</span>}
                           <span><strong>Urgency:</strong> {r.urgency}</span>
                         </div>
-                        <div className="flex flex-wrap gap-2 pt-2 border-t border-slate-100">
+                        <div className="flex flex-wrap gap-2 pt-2 border-t border-stone-100">
                           <button
                             onClick={() => handleUpdateReportStatus(r.id, 'In Progress')}
                             className="px-3 py-1.5 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 text-xs font-bold"
@@ -1545,13 +1604,13 @@ export default function App() {
                           </button>
                           <button
                             onClick={() => handleUpdateReportStatus(r.id, 'Resolved')}
-                            className="px-3 py-1.5 rounded-lg bg-emerald-100 hover:bg-emerald-200 text-emerald-900 text-xs font-bold"
+                            className="px-3 py-1.5 rounded-lg bg-sky-100 hover:bg-sky-200 text-sky-900 text-xs font-bold"
                           >
                             Mark Resolved
                           </button>
                           <button
                             onClick={() => handleDeleteReport(r.id)}
-                            className="px-3 py-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 text-xs font-bold flex items-center gap-1 ml-auto"
+                            className="px-3 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold flex items-center gap-1 ml-auto"
                           >
                             <Trash2 className="w-3.5 h-3.5" /> Delete
                           </button>
@@ -1562,10 +1621,9 @@ export default function App() {
                 </div>
               )}
 
-              {/* Tab: Website News CMS */}
               {adminTab === 'cms' && (
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                  <form onSubmit={handlePublishNews} className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-4">
+                  <form onSubmit={handlePublishNews} className="bg-white border border-stone-200 rounded-2xl p-6 shadow-sm space-y-4">
                     <h2 className="font-serif text-xl font-bold text-slate-900">Publish New Announcement</h2>
                     <input
                       type="text"
@@ -1573,12 +1631,12 @@ export default function App() {
                       value={newNews.title}
                       onChange={(e) => setNewNews({ ...newNews, title: e.target.value })}
                       placeholder="Headline title..."
-                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-sm"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-stone-50 border border-stone-200 text-sm"
                     />
                     <select
                       value={newNews.category}
                       onChange={(e) => setNewNews({ ...newNews, category: e.target.value })}
-                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-sm"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-stone-50 border border-stone-200 text-sm"
                     >
                       <option value="Announcements">Announcements</option>
                       <option value="Academics">Academics</option>
@@ -1591,25 +1649,25 @@ export default function App() {
                       value={newNews.summary}
                       onChange={(e) => setNewNews({ ...newNews, summary: e.target.value })}
                       placeholder="Article summary..."
-                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-sm"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-stone-50 border border-stone-200 text-sm"
                     />
                     <button
                       type="submit"
-                      className="w-full py-2.5 rounded-xl bg-emerald-900 hover:bg-emerald-800 text-white font-bold text-sm flex items-center justify-center gap-2"
+                      className="w-full py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-sm flex items-center justify-center gap-2"
                     >
                       <Plus className="w-4 h-4" /> Publish News
                     </button>
                   </form>
                   <div className="space-y-3">
                     {newsList.map((n) => (
-                      <div key={n.id} className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm flex items-start justify-between gap-3">
+                      <div key={n.id} className="bg-white border border-stone-200 rounded-2xl p-4 shadow-sm flex items-start justify-between gap-3">
                         <div>
-                          <div className="text-[11px] font-bold text-amber-700">{n.category} • {n.date}</div>
+                          <div className="text-[11px] font-bold text-sky-700">{n.category} • {n.date}</div>
                           <div className="font-serif font-bold text-slate-900">{n.title}</div>
                         </div>
                         <button
                           onClick={() => handleDeleteNews(n.id)}
-                          className="p-2 rounded-lg text-red-600 hover:bg-red-50 shrink-0"
+                          className="p-2 rounded-lg text-rose-600 hover:bg-rose-50 shrink-0"
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
@@ -1619,43 +1677,63 @@ export default function App() {
                 </div>
               )}
 
-              {/* Tab: Security & PIN */}
               {adminTab === 'security' && (
-                <form onSubmit={handleSaveNewPin} className="max-w-md bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-4">
-                  <h2 className="font-serif text-xl font-bold text-slate-900">Change Admin PIN (SHA-256)</h2>
-                  <input
-                    type="password"
-                    required
-                    value={newPin}
-                    onChange={(e) => setNewPin(e.target.value)}
-                    placeholder="New private PIN (min 6 chars)"
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-sm"
-                  />
-                  <input
-                    type="password"
-                    required
-                    value={confirmPin}
-                    onChange={(e) => setConfirmPin(e.target.value)}
-                    placeholder="Confirm new PIN"
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-sm"
-                  />
-                  <button
-                    type="submit"
-                    className="w-full py-2.5 rounded-xl bg-emerald-900 hover:bg-emerald-800 text-white font-bold text-sm"
-                  >
-                    Save Encrypted PIN
-                  </button>
-                </form>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                  <form onSubmit={handleSaveNewPin} className="bg-white border border-stone-200 rounded-2xl p-6 shadow-sm space-y-4">
+                    <h2 className="font-serif text-xl font-bold text-slate-900">Change Admin PIN (SHA-256)</h2>
+                    <input
+                      type="password"
+                      required
+                      value={newPin}
+                      onChange={(e) => setNewPin(e.target.value)}
+                      placeholder="New private PIN (min 6 chars)"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-stone-50 border border-stone-200 text-sm"
+                    />
+                    <input
+                      type="password"
+                      required
+                      value={confirmPin}
+                      onChange={(e) => setConfirmPin(e.target.value)}
+                      placeholder="Confirm new PIN"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-stone-50 border border-stone-200 text-sm"
+                    />
+                    <button
+                      type="submit"
+                      className="w-full py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-sm"
+                    >
+                      Save Encrypted PIN
+                    </button>
+                  </form>
+
+                  <form onSubmit={handleSaveHeroImage} className="bg-white border border-stone-200 rounded-2xl p-6 shadow-sm space-y-4">
+                    <h2 className="font-serif text-xl font-bold text-slate-900">Homepage Hero Image</h2>
+                    <p className="text-xs text-slate-500">
+                      Paste a direct image link (ending in `.jpg` / `.png`) to use your own Wachemo University photo on the homepage.
+                    </p>
+                    <input
+                      type="url"
+                      required
+                      value={heroInputUrl}
+                      onChange={(e) => setHeroInputUrl(e.target.value)}
+                      placeholder="https://example.com/wachemo-gate.jpg"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-stone-50 border border-stone-200 text-sm"
+                    />
+                    <button
+                      type="submit"
+                      className="w-full py-2.5 rounded-xl bg-sky-700 hover:bg-sky-800 text-white font-bold text-sm"
+                    >
+                      Update Hero Photo
+                    </button>
+                  </form>
+                </div>
               )}
             </div>
           )}
         </main>
       )}
 
-      {/* ==================================================================== */}
-      {/* FOOTER                                                               */}
-      {/* ==================================================================== */}
-      <footer className="bg-emerald-950 text-emerald-100/80 border-t border-emerald-900 mt-auto">
+      {/* Footer */}
+      <footer className="bg-slate-900 text-slate-300 border-t border-slate-800 mt-auto">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8 flex flex-wrap items-center justify-between gap-4 text-xs">
           <div className="flex items-center gap-3">
             <WachemoGateLogo className="w-8 h-8" />
@@ -1670,7 +1748,7 @@ export default function App() {
             <button onClick={() => navigate('map')} className="hover:text-white">Campus Map</button>
             <button onClick={() => navigate('report')} className="hover:text-white">Report Issue</button>
             <button onClick={() => navigate('contact')} className="hover:text-white">Contact</button>
-            <button onClick={() => navigate('admin')} className="hover:text-amber-300 font-semibold">Staff Login</button>
+            <button onClick={() => navigate('admin')} className="hover:text-sky-300 font-semibold">Staff Login</button>
           </div>
         </div>
       </footer>
