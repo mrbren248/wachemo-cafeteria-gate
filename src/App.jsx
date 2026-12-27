@@ -42,7 +42,24 @@ import {
   ShieldCheck,
   CalendarDays,
   BarChart3,
-  Database
+  Database,
+  Home,
+  GraduationCap,
+  BookOpen,
+  Building2,
+  Newspaper,
+  Phone,
+  Mail,
+  MapPin,
+  ChevronRight,
+  Globe,
+  Award,
+  Layers,
+  UtensilsCrossed,
+  Menu,
+  MessageSquareWarning,
+  Flag,
+  Send
 } from 'lucide-react';
 
 // ============================================================================
@@ -96,6 +113,18 @@ const initialFirebaseConfig = (() => {
     if (saved) {
       const c = parseFirebaseConfigRaw(saved);
       if (c) return c;
+    }
+  } catch (e) {}
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const urlCfg = params.get('fb');
+    if (urlCfg) {
+      const decoded = atob(decodeURIComponent(urlCfg));
+      const c = parseFirebaseConfigRaw(decoded);
+      if (c && c.apiKey) {
+        localStorage.setItem('wcu_firebase_config_override', JSON.stringify(c));
+        return c;
+      }
     }
   } catch (e) {}
   return null;
@@ -1023,7 +1052,60 @@ function StudentMealHistoryPanel({
 export default function App() {
   // Authentication & Security State
   const [user, setUser] = useState(null);
-  const [activeRoute, setActiveRoute] = useState('scanner');
+  const [activeRoute, setActiveRoute] = useState('home');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [selectedCollegeFilter, setSelectedCollegeFilter] = useState('All');
+  const [contactForm, setContactForm] = useState({ name: '', email: '', subject: '', message: '' });
+  const [contactSubmitted, setContactSubmitted] = useState(false);
+
+  // Campus Issue Reports & Website CMS State
+  const [issueReports, setIssueReports] = useState(() => {
+    try {
+      const cached = localStorage.getItem('wcu_issue_reports_cache');
+      if (cached) return JSON.parse(cached) || [];
+    } catch (e) {}
+    return [];
+  });
+  const [issueForm, setIssueForm] = useState({
+    universityId: '',
+    fullName: '',
+    department: '',
+    category: 'Dormitory & Housing',
+    location: '',
+    urgency: 'Medium',
+    description: ''
+  });
+  const [issueSubmitted, setIssueSubmitted] = useState(false);
+  const [siteNews, setSiteNews] = useState(() => {
+    try {
+      const cached = localStorage.getItem('wcu_site_news_cache');
+      if (cached) return JSON.parse(cached);
+    } catch (e) {}
+    return [
+      {
+        id: 'NEWS-1',
+        date: 'December 2026',
+        category: 'Digital Campus',
+        title: 'Smart Cafeteria Gate Verification System Deployed',
+        body: 'Wachemo University has integrated QR ID scanning with live AI grooming and face-matching verification to ensure fair meal access and eliminate long queues at peak dining hours.'
+      },
+      {
+        id: 'NEWS-2',
+        date: 'December 2026',
+        category: 'Academic Notice',
+        title: 'Semester I Final Examination Schedule Published',
+        body: 'Students across all colleges are encouraged to confirm exam halls and seat assignments through their department notice boards at least 48 hours prior to exams.'
+      },
+      {
+        id: 'NEWS-3',
+        date: 'November 2026',
+        category: 'Community',
+        title: 'Free Community Health Outreach in Hadiya Zone',
+        body: 'The College of Medicine and Health Sciences conducted a week-long outreach program delivering preventive care and health education.'
+      }
+    ];
+  });
+  const [newNewsItem, setNewNewsItem] = useState({ category: 'Announcement', title: '', body: '' });
   const [adminUnlocked, setAdminUnlocked] = useState(false);
   const [adminPassInput, setAdminPassInput] = useState('');
   const [adminAuthError, setAdminAuthError] = useState('');
@@ -1082,6 +1164,18 @@ export default function App() {
       localStorage.setItem('wcu_checkins_cache', JSON.stringify(checkIns));
     } catch (e) {}
   }, [checkIns]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('wcu_issue_reports_cache', JSON.stringify(issueReports));
+    } catch (e) {}
+  }, [issueReports]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('wcu_site_news_cache', JSON.stringify(siteNews));
+    } catch (e) {}
+  }, [siteNews]);
 
   // Student Attendance & History Dashboard State
   const [historyStudentId, setHistoryStudentId] = useState('WCU150101');
@@ -1222,6 +1316,8 @@ export default function App() {
     const checkInsCol = collection(db, 'artifacts', appId, 'public', 'data', 'checkins');
     const violationsCol = collection(db, 'artifacts', appId, 'public', 'data', 'violations');
     const configDocRef = doc(db, 'artifacts', appId, 'public', 'data', 'settings', 'mealWindows');
+    const reportsCol = collection(db, 'artifacts', appId, 'public', 'data', 'issueReports');
+    const newsCol = collection(db, 'artifacts', appId, 'public', 'data', 'siteNews');
 
     const unsubStudents = onSnapshot(
       studentsCol,
@@ -1280,6 +1376,28 @@ export default function App() {
       (err) => console.error('Violations listener error:', err)
     );
 
+    const unsubReports = onSnapshot(
+      reportsCol,
+      (snapshot) => {
+        const list = snapshot.docs.map((d) => ({ ...d.data(), docId: d.id }));
+        list.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+        setIssueReports(list);
+      },
+      (err) => console.error('Reports listener error:', err)
+    );
+
+    const unsubNews = onSnapshot(
+      newsCol,
+      (snapshot) => {
+        const list = snapshot.docs.map((d) => ({ ...d.data(), docId: d.id }));
+        if (list.length > 0) {
+          list.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+          setSiteNews(list);
+        }
+      },
+      (err) => console.error('News listener error:', err)
+    );
+
     const unsubConfig = onSnapshot(
       configDocRef,
       async (docSnap) => {
@@ -1304,6 +1422,8 @@ export default function App() {
       unsubStudents();
       unsubCheckIns();
       unsubViolations();
+      unsubReports();
+      unsubNews();
       unsubConfig();
     };
   }, [user]);
@@ -1879,6 +1999,25 @@ export default function App() {
     }
   };
 
+  const handleCopyAutoSetupLink = async () => {
+    if (!initialFirebaseConfig) {
+      showToast('Connect Firebase first before generating a setup link', 'error');
+      return;
+    }
+    try {
+      const encoded = encodeURIComponent(btoa(JSON.stringify(initialFirebaseConfig)));
+      const shareUrl = `${window.location.origin}/?fb=${encoded}`;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(shareUrl);
+        showToast('Auto-Connect Link copied! Open it on any phone/laptop to sync automatically.', 'success');
+      } else {
+        showToast(shareUrl, 'info');
+      }
+    } catch (e) {
+      showToast('Could not copy setup link', 'error');
+    }
+  };
+
   const handleToggleStudentStatus = async (student) => {
     if (!user || !adminUnlocked) return;
     const nextStatus = student.status === 'Suspended' ? 'Active' : 'Suspended';
@@ -1915,6 +2054,97 @@ export default function App() {
     }
     setViolations([]);
     showToast('All violation logs cleared', 'success');
+  };
+
+  // Campus Issue Report Submission (Requires University ID)
+  const handleSubmitIssueReport = async (e) => {
+    e.preventDefault();
+    const cleanId = sanitizeStudentId(issueForm.universityId);
+    const cleanName = sanitizeText(issueForm.fullName, 60);
+    const cleanDesc = sanitizeText(issueForm.description, 600);
+    if (!cleanId || !cleanName || !cleanDesc) {
+      showToast('Please enter your University ID, Name, and Issue Description', 'error');
+      return;
+    }
+    const reportObj = {
+      id: `RPT-${Date.now()}`,
+      docId: `RPT-${Date.now()}`,
+      universityId: cleanId,
+      fullName: cleanName,
+      department: sanitizeText(issueForm.department, 60) || 'Not Specified',
+      category: issueForm.category,
+      location: sanitizeText(issueForm.location, 80) || 'Main Campus',
+      urgency: issueForm.urgency,
+      description: cleanDesc,
+      status: 'Open',
+      timestamp: Date.now()
+    };
+    setIssueReports((prev) => [reportObj, ...prev]);
+    if (db) {
+      setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'issueReports', reportObj.id), reportObj).catch((err) => {
+        showToast(`Saved locally (${err.code || err.message})`, 'error');
+      });
+    }
+    setIssueSubmitted(true);
+    showToast('Issue report submitted to Wachemo Admin!', 'success');
+  };
+
+  const handleUpdateIssueStatus = async (report, nextStatus) => {
+    if (!adminUnlocked) return;
+    setIssueReports((prev) =>
+      prev.map((r) => (r.id === report.id ? { ...r, status: nextStatus } : r))
+    );
+    if (db) {
+      updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'issueReports', report.id), {
+        status: nextStatus
+      }).catch(() => {});
+    }
+    showToast(`Report marked as ${nextStatus}`, 'success');
+  };
+
+  const handleDeleteIssueReport = async (reportId) => {
+    if (!adminUnlocked) return;
+    setIssueReports((prev) => prev.filter((r) => r.id !== reportId));
+    if (db) {
+      deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', 'issueReports', reportId)).catch(() => {});
+    }
+    showToast('Issue report deleted');
+  };
+
+  // Website News CMS Handlers (Admin updates whole website)
+  const handleAddSiteNews = async (e) => {
+    e.preventDefault();
+    if (!adminUnlocked) return;
+    const title = sanitizeText(newNewsItem.title, 120);
+    const body = sanitizeText(newNewsItem.body, 500);
+    if (!title || !body) {
+      showToast('Enter both a headline and announcement text', 'error');
+      return;
+    }
+    const item = {
+      id: `NEWS-${Date.now()}`,
+      docId: `NEWS-${Date.now()}`,
+      category: newNewsItem.category || 'Announcement',
+      title,
+      body,
+      date: new Date().toLocaleDateString('en-US', { month: 'long', year: 'numeric' }),
+      timestamp: Date.now()
+    };
+    setSiteNews((prev) => [item, ...prev]);
+    setNewNewsItem({ category: 'Announcement', title: '', body: '' });
+    if (db) {
+      setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'siteNews', item.id), item).catch(() => {});
+    }
+    showToast('News published live to Wachemo University website!', 'success');
+  };
+
+  const handleDeleteSiteNews = async (newsId) => {
+    if (!adminUnlocked) return;
+    setSiteNews((prev) => prev.filter((n) => n.id !== newsId));
+    if (db) {
+      deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', 'siteNews', newsId)).catch(() => {});
+    }
+    showToast('News post removed');
   };
 
   const handleSaveMealWindows = async (updatedWindows, updatedOverride) => {
@@ -2264,11 +2494,17 @@ export default function App() {
       {/* TOP NAVIGATION BAR */}
       <header className="sticky top-0 z-30 bg-slate-900/95 backdrop-blur-md border-b border-slate-800 no-print">
         <div className="max-w-7xl mx-auto px-3 sm:px-6 py-2.5 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0 flex-1">
+          <button
+            onClick={() => {
+              setActiveRoute('home');
+              setMobileMenuOpen(false);
+            }}
+            className="flex items-center gap-2.5 min-w-0 text-left"
+          >
             <WachemoGateLogo className="w-9 h-9 sm:w-11 sm:h-11 shrink-0 shadow-lg shadow-emerald-500/20 rounded-2xl" />
             <div className="min-w-0">
               <div className="font-extrabold text-xs sm:text-base leading-tight text-white truncate">
-                Wachemo Gate
+                Wachemo University
               </div>
               <div className="mt-0.5 flex items-center gap-1.5">
                 <span
@@ -2276,32 +2512,51 @@ export default function App() {
                     activeMeal.key === 'closed' ? 'bg-amber-400' : 'bg-emerald-400 animate-pulse'
                   }`}
                 />
-                <span
-                  className={`text-[10px] sm:text-[11px] font-bold truncate ${
-                    activeMeal.key === 'closed' ? 'text-amber-300' : 'text-emerald-300'
-                  }`}
-                >
-                  {activeMeal.shortLabel}
+                <span className="text-[10px] sm:text-[11px] font-semibold text-emerald-300 truncate">
+                  Official Portal • Gate: {activeMeal.shortLabel}
                 </span>
               </div>
             </div>
-          </div>
+          </button>
 
-          <nav className="flex items-center bg-slate-950 p-1 rounded-xl border border-slate-800 shrink-0">
+          {/* Desktop Navigation */}
+          <nav className="hidden lg:flex items-center bg-slate-950/90 p-1 rounded-xl border border-slate-800 gap-0.5">
+            {[
+              { id: 'home', label: 'Home' },
+              { id: 'about', label: 'About' },
+              { id: 'academics', label: 'Academics' },
+              { id: 'admissions', label: 'Admissions' },
+              { id: 'news', label: 'News' },
+              { id: 'report', label: 'Report Issue' },
+              { id: 'contact', label: 'Contact' }
+            ].map((item) => (
+              <button
+                key={item.id}
+                onClick={() => setActiveRoute(item.id)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition-all ${
+                  activeRoute === item.id
+                    ? 'bg-emerald-600 text-white shadow'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
+            <div className="w-px h-5 bg-slate-800 mx-1" />
             <button
               onClick={() => setActiveRoute('scanner')}
-              className={`px-2 sm:px-3 py-1.5 sm:py-2 rounded-lg text-[11px] sm:text-xs font-bold flex items-center gap-1 whitespace-nowrap transition-all ${
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1 whitespace-nowrap transition-all ${
                 activeRoute === 'scanner'
                   ? 'bg-emerald-600 text-white shadow'
-                  : 'text-slate-400 hover:text-white'
+                  : 'text-emerald-300 hover:bg-emerald-500/15'
               }`}
             >
               <QrCode className="w-3.5 h-3.5 shrink-0" />
-              <span>Scanner</span>
+              <span>Cafeteria Gate</span>
             </button>
             <button
               onClick={() => setActiveRoute('student')}
-              className={`px-2 sm:px-3 py-1.5 sm:py-2 rounded-lg text-[11px] sm:text-xs font-bold flex items-center gap-1 whitespace-nowrap transition-all ${
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1 whitespace-nowrap transition-all ${
                 activeRoute === 'student'
                   ? 'bg-emerald-600 text-white shadow'
                   : 'text-slate-400 hover:text-white'
@@ -2312,7 +2567,7 @@ export default function App() {
             </button>
             <button
               onClick={() => setActiveRoute('admin')}
-              className={`px-2 sm:px-3 py-1.5 sm:py-2 rounded-lg text-[11px] sm:text-xs font-bold flex items-center gap-1 whitespace-nowrap transition-all ${
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1 whitespace-nowrap transition-all ${
                 activeRoute === 'admin'
                   ? 'bg-emerald-600 text-white shadow'
                   : 'text-slate-400 hover:text-white'
@@ -2322,8 +2577,690 @@ export default function App() {
               <span>Admin</span>
             </button>
           </nav>
+
+          {/* Mobile Controls */}
+          <div className="flex lg:hidden items-center gap-1.5 shrink-0">
+            <button
+              onClick={() => {
+                setActiveRoute('scanner');
+                setMobileMenuOpen(false);
+              }}
+              className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold flex items-center gap-1 ${
+                activeRoute === 'scanner'
+                  ? 'bg-emerald-600 text-white'
+                  : 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+              }`}
+            >
+              <QrCode className="w-3.5 h-3.5" />
+              <span>Gate</span>
+            </button>
+            <button
+              onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
+              className="p-2 rounded-lg bg-slate-950 border border-slate-800 text-slate-200"
+              aria-label="Toggle Menu"
+            >
+              {mobileMenuOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
+            </button>
+          </div>
         </div>
+
+        {/* Mobile Drawer Menu */}
+        {mobileMenuOpen && (
+          <div className="lg:hidden border-t border-slate-800 bg-slate-950/98 px-3 py-3 space-y-1.5">
+            <div className="grid grid-cols-2 gap-1.5">
+              {[
+                { id: 'home', label: 'Home', icon: Home },
+                { id: 'about', label: 'About WCU', icon: Building2 },
+                { id: 'academics', label: 'Academics', icon: GraduationCap },
+                { id: 'admissions', label: 'Admissions', icon: BookOpen },
+                { id: 'news', label: 'News & Events', icon: Newspaper },
+                { id: 'report', label: 'Report Issue', icon: MessageSquareWarning },
+                { id: 'contact', label: 'Contact', icon: Phone },
+                { id: 'scanner', label: 'Cafeteria Gate', icon: QrCode },
+                { id: 'student', label: 'Meal History', icon: CalendarDays },
+                { id: 'admin', label: 'Admin Portal', icon: ShieldAlert }
+              ].map((item) => {
+                const Icon = item.icon;
+                return (
+                  <button
+                    key={item.id}
+                    onClick={() => {
+                      setActiveRoute(item.id);
+                      setMobileMenuOpen(false);
+                    }}
+                    className={`px-3 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 transition ${
+                      activeRoute === item.id
+                        ? 'bg-emerald-600 text-white'
+                        : 'bg-slate-900 text-slate-300 border border-slate-800'
+                    }`}
+                  >
+                    <Icon className="w-4 h-4 shrink-0" />
+                    <span className="truncate">{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </header>
+
+      {/* ==================================================================== */}
+      {/* VIEW 0: FULL UNIVERSITY HOME PAGE                                    */}
+      {/* ==================================================================== */}
+      {activeRoute === 'home' && (
+        <main className="space-y-12 pb-16">
+          {/* Hero Section */}
+          <section className="relative overflow-hidden border-b border-slate-800/80 bg-gradient-to-br from-slate-950 via-emerald-950/40 to-slate-950">
+            <div className="max-w-7xl mx-auto px-4 sm:px-6 py-12 sm:py-20 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
+              <div className="lg:col-span-7 space-y-5">
+                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-bold">
+                  <Award className="w-3.5 h-3.5" />
+                  <span>Excellence in Teaching, Research &amp; Community Service</span>
+                </div>
+                <h1 className="text-3xl sm:text-5xl font-black tracking-tight text-white leading-tight">
+                  Welcome to <span className="text-emerald-400">Wachemo University</span>
+                </h1>
+                <p className="text-sm sm:text-base text-slate-300 max-w-2xl leading-relaxed">
+                  A leading public university in Hossana, Ethiopia—empowering future engineers, physicians, scientists, and leaders through modern digital campus services and world-class academic programs.
+                </p>
+                <div className="flex flex-wrap gap-3 pt-1">
+                  <button
+                    onClick={() => setActiveRoute('scanner')}
+                    className="px-5 py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm shadow-lg shadow-emerald-600/25 flex items-center gap-2"
+                  >
+                    <QrCode className="w-4 h-4" />
+                    <span>Launch Cafeteria Gate</span>
+                  </button>
+                  <button
+                    onClick={() => setActiveRoute('academics')}
+                    className="px-5 py-3 rounded-2xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-white font-bold text-sm flex items-center gap-2"
+                  >
+                    <GraduationCap className="w-4 h-4 text-emerald-400" />
+                    <span>Explore Colleges</span>
+                  </button>
+                  <button
+                    onClick={() => setActiveRoute('admissions')}
+                    className="px-5 py-3 rounded-2xl bg-slate-950 hover:bg-slate-900 border border-slate-800 text-slate-200 font-bold text-sm flex items-center gap-2"
+                  >
+                    <span>Admissions</span>
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="lg:col-span-5">
+                <div className="bg-slate-900/90 border border-slate-800 rounded-3xl p-6 shadow-2xl space-y-5">
+                  <div className="flex items-center gap-4">
+                    <WachemoGateLogo className="w-16 h-16 shrink-0" />
+                    <div>
+                      <div className="text-xs font-bold uppercase tracking-wider text-emerald-400">Smart Campus Live</div>
+                      <div className="text-lg font-extrabold text-white">Campus Digital Hub</div>
+                      <div className="text-xs text-slate-400">Hossana, Central Ethiopia</div>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="bg-slate-950 border border-slate-800 rounded-2xl p-3.5">
+                      <div className="text-2xl font-black text-emerald-400">25,000+</div>
+                      <div className="text-xs text-slate-400 mt-0.5">Active Students</div>
+                    </div>
+                    <div className="bg-slate-950 border border-slate-800 rounded-2xl p-3.5">
+                      <div className="text-2xl font-black text-white">8</div>
+                      <div className="text-xs text-slate-400 mt-0.5">Colleges &amp; Schools</div>
+                    </div>
+                    <div className="bg-slate-950 border border-slate-800 rounded-2xl p-3.5">
+                      <div className="text-2xl font-black text-sky-400">60+</div>
+                      <div className="text-xs text-slate-400 mt-0.5">Degree Programs</div>
+                    </div>
+                    <div className="bg-slate-950 border border-slate-800 rounded-2xl p-3.5">
+                      <div className="text-2xl font-black text-amber-400">{mealCountsToday.total}</div>
+                      <div className="text-xs text-slate-400 mt-0.5">Meals Served Today</div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          {/* Quick Campus Services Grid */}
+          <section className="max-w-7xl mx-auto px-4 sm:px-6 space-y-6">
+            <div className="flex flex-wrap items-end justify-between gap-3">
+              <div>
+                <h2 className="text-2xl font-black text-white">Digital Campus Services</h2>
+                <p className="text-xs sm:text-sm text-slate-400 mt-1">
+                  Everything students, faculty, and administrators need in one unified portal.
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              {[
+                {
+                  title: 'Smart Cafeteria Gate',
+                  desc: 'Live QR scanner with Gemini AI dress, hair & anti-card-sharing inspection.',
+                  icon: UtensilsCrossed,
+                  route: 'scanner',
+                  accent: 'text-emerald-400 bg-emerald-500/15 border-emerald-500/30'
+                },
+                {
+                  title: 'Student Meal History',
+                  desc: 'Weekly & monthly eating attendance dashboard showing eaten and skipped days.',
+                  icon: CalendarDays,
+                  route: 'student',
+                  accent: 'text-sky-400 bg-sky-500/15 border-sky-500/30'
+                },
+                {
+                  title: 'Academics & Colleges',
+                  desc: 'Browse engineering, medicine, computing, business, and natural science programs.',
+                  icon: GraduationCap,
+                  route: 'academics',
+                  accent: 'text-amber-400 bg-amber-500/15 border-amber-500/30'
+                },
+                {
+                  title: 'Report Campus Issue',
+                  desc: 'Easily report dormitory, cafeteria, water, electricity, Wi-Fi, or security issues using your WCU ID.',
+                  icon: MessageSquareWarning,
+                  route: 'report',
+                  accent: 'text-rose-400 bg-rose-500/15 border-rose-500/30'
+                }
+              ].map((card) => {
+                const Icon = card.icon;
+                return (
+                  <button
+                    key={card.title}
+                    onClick={() => setActiveRoute(card.route)}
+                    className="text-left bg-slate-900 hover:bg-slate-800/90 border border-slate-800 hover:border-emerald-500/40 rounded-3xl p-5 transition flex flex-col justify-between gap-4 group"
+                  >
+                    <div>
+                      <div className={`w-11 h-11 rounded-2xl border flex items-center justify-center mb-4 ${card.accent}`}>
+                        <Icon className="w-5 h-5" />
+                      </div>
+                      <h3 className="font-bold text-white text-base group-hover:text-emerald-300 transition">
+                        {card.title}
+                      </h3>
+                      <p className="text-xs text-slate-400 mt-1.5 leading-relaxed">{card.desc}</p>
+                    </div>
+                    <div className="text-xs font-bold text-emerald-400 flex items-center gap-1">
+                      <span>Open Page</span>
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* Latest News Preview */}
+          <section className="max-w-7xl mx-auto px-4 sm:px-6 space-y-5">
+            <div className="flex items-center justify-between">
+              <h2 className="text-2xl font-black text-white">Campus News &amp; Announcements</h2>
+              <button
+                onClick={() => setActiveRoute('news')}
+                className="text-xs font-bold text-emerald-400 hover:underline flex items-center gap-1"
+              >
+                <span>View All</span>
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              {[
+                {
+                  date: 'Dec 2026',
+                  tag: 'Digital Campus',
+                  title: 'AI-Powered Cafeteria Gate Goes Live Across Main Campus',
+                  excerpt: 'New QR ID scanning and automated grooming compliance verification streamline dining queues for thousands of students.'
+                },
+                {
+                  date: 'Dec 2026',
+                  tag: 'Academics',
+                  title: '2026/27 Academic Calendar & Course Registration Open',
+                  excerpt: 'All undergraduate and postgraduate students are advised to complete semester registration via their college office.'
+                },
+                {
+                  date: 'Nov 2026',
+                  tag: 'Research',
+                  title: 'Annual Engineering & Health Sciences Innovation Symposium',
+                  excerpt: 'Faculty researchers and final-year students showcased sustainable community technology solutions in Hossana.'
+                }
+              ].map((item) => (
+                <div key={item.title} className="bg-slate-900 border border-slate-800 rounded-3xl p-5 flex flex-col justify-between gap-3">
+                  <div>
+                    <div className="flex items-center justify-between text-[11px] mb-2.5">
+                      <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 font-bold">
+                        {item.tag}
+                      </span>
+                      <span className="text-slate-500 font-semibold">{item.date}</span>
+                    </div>
+                    <h3 className="font-bold text-white text-base leading-snug">{item.title}</h3>
+                    <p className="text-xs text-slate-400 mt-2 leading-relaxed">{item.excerpt}</p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        </main>
+      )}
+
+      {/* ==================================================================== */}
+      {/* VIEW: ABOUT WACHEMO UNIVERSITY                                       */}
+      {/* ==================================================================== */}
+      {activeRoute === 'about' && (
+        <main className="max-w-5xl mx-auto px-4 sm:px-6 py-10 space-y-8">
+          <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 sm:p-10 space-y-4">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/15 text-emerald-300 text-xs font-bold">
+              <Building2 className="w-3.5 h-3.5" />
+              <span>About Our University</span>
+            </div>
+            <h1 className="text-3xl sm:text-4xl font-black text-white">About Wachemo University</h1>
+            <p className="text-sm sm:text-base text-slate-300 leading-relaxed">
+              Established as a center of academic excellence in Hossana, Central Ethiopia, Wachemo University (WCU) is dedicated to producing competent, ethical, and innovative graduates who drive national development through science, technology, healthcare, and social sciences.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            {[
+              {
+                title: 'Our Vision',
+                desc: 'To become one of the top ten universities in East Africa recognized for excellence in applied research, quality education, and community impact.',
+                icon: Globe
+              },
+              {
+                title: 'Our Mission',
+                desc: 'Delivering quality higher education, conducting problem-solving research, and offering demand-driven community services.',
+                icon: Layers
+              },
+              {
+                title: 'Core Values',
+                desc: 'Academic freedom, integrity, diversity, innovation, transparency, and unwavering commitment to student success.',
+                icon: Award
+              }
+            ].map((v) => {
+              const Icon = v.icon;
+              return (
+                <div key={v.title} className="bg-slate-900 border border-slate-800 rounded-3xl p-6 space-y-2.5">
+                  <div className="w-10 h-10 rounded-xl bg-emerald-500/15 text-emerald-400 flex items-center justify-center">
+                    <Icon className="w-5 h-5" />
+                  </div>
+                  <h3 className="text-lg font-bold text-white">{v.title}</h3>
+                  <p className="text-xs sm:text-sm text-slate-400 leading-relaxed">{v.desc}</p>
+                </div>
+              );
+            })}
+          </div>
+        </main>
+      )}
+
+      {/* ==================================================================== */}
+      {/* VIEW: ACADEMICS & COLLEGES                                           */}
+      {/* ==================================================================== */}
+      {activeRoute === 'academics' && (
+        <main className="max-w-6xl mx-auto px-4 sm:px-6 py-10 space-y-6">
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+            <div>
+              <h1 className="text-3xl font-black text-white">Academics &amp; Colleges</h1>
+              <p className="text-xs sm:text-sm text-slate-400 mt-1">
+                Explore Wachemo University colleges, schools, and degree programs.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {['All', 'Engineering', 'Health', 'Computing', 'Business', 'Sciences'].map((cat) => (
+                <button
+                  key={cat}
+                  onClick={() => setSelectedCollegeFilter(cat)}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition ${
+                    selectedCollegeFilter === cat
+                      ? 'bg-emerald-600 text-white'
+                      : 'bg-slate-900 text-slate-400 border border-slate-800 hover:text-white'
+                  }`}
+                >
+                  {cat}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {[
+              { cat: 'Engineering', name: 'College of Engineering & Technology', programs: ['Civil Engineering', 'Electrical & Computer Eng.', 'Mechanical Engineering', 'Architecture'] },
+              { cat: 'Computing', name: 'School of Computing & Informatics', programs: ['Software Engineering', 'Computer Science', 'Information Systems', 'Cyber Security'] },
+              { cat: 'Health', name: 'College of Medicine & Health Sciences', programs: ['Medicine (MD)', 'Nursing', 'Midwifery', 'Public Health', 'Pharmacy'] },
+              { cat: 'Business', name: 'College of Business & Economics', programs: ['Accounting & Finance', 'Management', 'Economics', 'Marketing'] },
+              { cat: 'Sciences', name: 'College of Natural & Computational Sciences', programs: ['Mathematics', 'Physics', 'Chemistry', 'Biology', 'Statistics'] },
+              { cat: 'Sciences', name: 'College of Agricultural Sciences', programs: ['Plant Sciences', 'Animal Science', 'Natural Resource Mgmt.', 'Agribusiness'] }
+            ]
+              .filter((c) => selectedCollegeFilter === 'All' || c.cat === selectedCollegeFilter)
+              .map((college) => (
+                <div key={college.name} className="bg-slate-900 border border-slate-800 rounded-3xl p-6 space-y-3">
+                  <span className="inline-block px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 text-[11px] font-bold">
+                    {college.cat}
+                  </span>
+                  <h3 className="text-lg font-extrabold text-white leading-snug">{college.name}</h3>
+                  <ul className="space-y-1.5 text-xs text-slate-300 pt-1">
+                    {college.programs.map((p) => (
+                      <li key={p} className="flex items-center gap-2">
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                        <span>{p}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
+          </div>
+        </main>
+      )}
+
+      {/* ==================================================================== */}
+      {/* VIEW: ADMISSIONS                                                     */}
+      {/* ==================================================================== */}
+      {activeRoute === 'admissions' && (
+        <main className="max-w-5xl mx-auto px-4 sm:px-6 py-10 space-y-6">
+          <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 sm:p-8 space-y-3">
+            <h1 className="text-3xl font-black text-white">Admissions &amp; Enrollment</h1>
+            <p className="text-sm text-slate-400">
+              Join Wachemo University through the Ethiopian Ministry of Education placement or postgraduate entrance applications.
+            </p>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            {[
+              { step: '01', title: 'Meet Eligibility', desc: 'Complete Grade 12 national entrance exam or hold a recognized Bachelor’s degree for postgraduate programs.' },
+              { step: '02', title: 'Submit Documents', desc: 'Bring official transcripts, national ID, passport photos, and placement confirmation to the Registrar Office.' },
+              { step: '03', title: 'Get Digital QR ID', desc: 'Receive your student ID card activated automatically for campus library, dormitory, and Smart Cafeteria Gate.' }
+            ].map((s) => (
+              <div key={s.step} className="bg-slate-900 border border-slate-800 rounded-3xl p-6 space-y-2">
+                <div className="text-3xl font-black text-emerald-400/80">{s.step}</div>
+                <h3 className="text-lg font-bold text-white">{s.title}</h3>
+                <p className="text-xs text-slate-400 leading-relaxed">{s.desc}</p>
+              </div>
+            ))}
+          </div>
+        </main>
+      )}
+
+      {/* ==================================================================== */}
+      {/* VIEW: NEWS & EVENTS                                                  */}
+      {/* ==================================================================== */}
+      {activeRoute === 'news' && (
+        <main className="max-w-5xl mx-auto px-4 sm:px-6 py-10 space-y-6">
+          <h1 className="text-3xl font-black text-white">News &amp; Campus Events</h1>
+          <div className="space-y-4">
+            {siteNews.map((n) => (
+              <article key={n.id || n.title} className="bg-slate-900 border border-slate-800 rounded-3xl p-6 space-y-2">
+                <div className="flex items-center gap-3 text-xs">
+                  <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 font-bold">{n.category}</span>
+                  <span className="text-slate-500">{n.date}</span>
+                </div>
+                <h2 className="text-xl font-bold text-white">{n.title}</h2>
+                <p className="text-sm text-slate-400 leading-relaxed">{n.body}</p>
+              </article>
+            ))}
+          </div>
+        </main>
+      )}
+
+      {/* ==================================================================== */}
+      {/* VIEW: REPORT CAMPUS ISSUE (REQUIRES UNIVERSITY ID)                   */}
+      {/* ==================================================================== */}
+      {activeRoute === 'report' && (
+        <main className="max-w-4xl mx-auto px-4 sm:px-6 py-10 space-y-6">
+          <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 sm:p-8 space-y-3">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-rose-500/15 border border-rose-500/30 text-rose-300 text-xs font-bold">
+              <MessageSquareWarning className="w-3.5 h-3.5" />
+              <span>Campus Issue &amp; Feedback Center</span>
+            </div>
+            <h1 className="text-2xl sm:text-4xl font-black text-white">Report a Campus Issue</h1>
+            <p className="text-xs sm:text-sm text-slate-400">
+              Experiencing a problem at Wachemo University? Submit it quickly below using your official <strong>University ID</strong> so our administration team can resolve it fast.
+            </p>
+          </div>
+
+          {issueSubmitted ? (
+            <div className="bg-slate-900 border border-emerald-500/35 rounded-3xl p-8 text-center space-y-3">
+              <CheckCircle2 className="w-14 h-14 text-emerald-400 mx-auto" />
+              <h2 className="text-xl font-black text-white">Report Received Successfully!</h2>
+              <p className="text-xs sm:text-sm text-slate-300 max-w-md mx-auto">
+                Thank you for helping improve Wachemo University. Your report has been logged with the Admin Portal under ID <span className="font-mono font-bold text-emerald-400">{issueForm.universityId.toUpperCase()}</span>.
+              </p>
+              <button
+                onClick={() => {
+                  setIssueSubmitted(false);
+                  setIssueForm({
+                    universityId: '',
+                    fullName: '',
+                    department: '',
+                    category: 'Dormitory & Housing',
+                    location: '',
+                    urgency: 'Medium',
+                    description: ''
+                  });
+                }}
+                className="mt-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm"
+              >
+                Submit Another Issue
+              </button>
+            </div>
+          ) : (
+            <form onSubmit={handleSubmitIssueReport} className="bg-slate-900 border border-slate-800 rounded-3xl p-6 sm:p-8 space-y-5">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div>
+                  <label className="block text-xs font-bold text-slate-300 mb-1.5">
+                    University ID <span className="text-rose-400">*</span>
+                  </label>
+                  <input
+                    required
+                    type="text"
+                    placeholder="e.g. WCU150101"
+                    value={issueForm.universityId}
+                    onChange={(e) => setIssueForm({ ...issueForm, universityId: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-sm font-mono text-white focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-300 mb-1.5">
+                    Full Name <span className="text-rose-400">*</span>
+                  </label>
+                  <input
+                    required
+                    type="text"
+                    placeholder="Your Full Name"
+                    value={issueForm.fullName}
+                    onChange={(e) => setIssueForm({ ...issueForm, fullName: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-300 mb-1.5">
+                    Department / Office
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Software Engineering"
+                    value={issueForm.department}
+                    onChange={(e) => setIssueForm({ ...issueForm, department: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div>
+                  <label className="block text-xs font-bold text-slate-300 mb-1.5">
+                    Issue Category <span className="text-rose-400">*</span>
+                  </label>
+                  <select
+                    value={issueForm.category}
+                    onChange={(e) => setIssueForm({ ...issueForm, category: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-3 text-sm text-white focus:outline-none focus:border-emerald-500"
+                  >
+                    <option value="Dormitory & Housing">Dormitory &amp; Housing</option>
+                    <option value="Cafeteria & Food Quality">Cafeteria &amp; Food Quality</option>
+                    <option value="Electricity & Water">Electricity &amp; Water</option>
+                    <option value="Wi-Fi & IT Support">Wi-Fi &amp; IT Support</option>
+                    <option value="Classrooms & Labs">Classrooms &amp; Labs</option>
+                    <option value="Security & Safety">Security &amp; Safety</option>
+                    <option value="Health Clinic">Health Clinic</option>
+                    <option value="Library & Academics">Library &amp; Academics</option>
+                    <option value="Other Campus Issue">Other Campus Issue</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-300 mb-1.5">
+                    Building / Location
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Block 42, Main Cafeteria"
+                    value={issueForm.location}
+                    onChange={(e) => setIssueForm({ ...issueForm, location: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-300 mb-1.5">
+                    Urgency Level
+                  </label>
+                  <select
+                    value={issueForm.urgency}
+                    onChange={(e) => setIssueForm({ ...issueForm, urgency: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-3 text-sm text-white focus:outline-none focus:border-emerald-500"
+                  >
+                    <option value="Low">Low (Minor)</option>
+                    <option value="Medium">Medium (Standard)</option>
+                    <option value="High">High (Urgent / Safety)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-300 mb-1.5">
+                  Describe the Issue <span className="text-rose-400">*</span>
+                </label>
+                <textarea
+                  required
+                  rows={4}
+                  placeholder="Clearly explain what happened, when it started, and what needs to be fixed..."
+                  value={issueForm.description}
+                  onChange={(e) => setIssueForm({ ...issueForm, description: e.target.value })}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+
+              <button
+                type="submit"
+                className="w-full py-3.5 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm shadow-lg shadow-emerald-600/25 flex items-center justify-center gap-2"
+              >
+                <Send className="w-4 h-4" />
+                <span>Submit Campus Issue Report</span>
+              </button>
+            </form>
+          )}
+        </main>
+      )}
+
+      {/* ==================================================================== */}
+      {/* VIEW: CONTACT US                                                     */}
+      {/* ==================================================================== */}
+      {activeRoute === 'contact' && (
+        <main className="max-w-5xl mx-auto px-4 sm:px-6 py-10 grid grid-cols-1 lg:grid-cols-5 gap-6">
+          <div className="lg:col-span-2 bg-slate-900 border border-slate-800 rounded-3xl p-6 space-y-5">
+            <h1 className="text-2xl font-black text-white">Contact WCU</h1>
+            <p className="text-xs text-slate-400">
+              Reach out to the Registrar, Public Relations, or Campus IT Support offices.
+            </p>
+            <div className="space-y-4 text-xs sm:text-sm text-slate-300">
+              <div className="flex items-start gap-3">
+                <MapPin className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
+                <div>
+                  <div className="font-bold text-white">Main Campus</div>
+                  <div className="text-slate-400">Hossana, Central Ethiopia Region, P.O. Box 667</div>
+                </div>
+              </div>
+              <div className="flex items-start gap-3">
+                <Phone className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
+                <div>
+                  <div className="font-bold text-white">Phone</div>
+                  <div className="text-slate-400">+251 46 555 0000</div>
+                </div>
+              </div>
+              <div className="flex items-start gap-3">
+                <Mail className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
+                <div>
+                  <div className="font-bold text-white">Email</div>
+                  <div className="text-slate-400">info@wcu.edu.et</div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="lg:col-span-3 bg-slate-900 border border-slate-800 rounded-3xl p-6">
+            <h2 className="text-lg font-bold text-white mb-4">Send Us a Message</h2>
+            {contactSubmitted ? (
+              <div className="p-6 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 text-center space-y-2">
+                <CheckCircle2 className="w-10 h-10 text-emerald-400 mx-auto" />
+                <div className="font-bold text-white">Message Received!</div>
+                <p className="text-xs text-slate-300">Thank you for contacting Wachemo University. Our team will respond shortly.</p>
+                <button
+                  onClick={() => {
+                    setContactSubmitted(false);
+                    setContactForm({ name: '', email: '', subject: '', message: '' });
+                  }}
+                  className="mt-2 px-4 py-2 rounded-xl bg-slate-800 text-xs font-bold text-white"
+                >
+                  Send Another Message
+                </button>
+              </div>
+            ) : (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  setContactSubmitted(true);
+                  showToast('Message sent to Wachemo University office!', 'success');
+                }}
+                className="space-y-3"
+              >
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <input
+                    required
+                    type="text"
+                    placeholder="Full Name"
+                    value={contactForm.name}
+                    onChange={(e) => setContactForm({ ...contactForm, name: e.target.value })}
+                    className="bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-emerald-500"
+                  />
+                  <input
+                    required
+                    type="email"
+                    placeholder="Email Address"
+                    value={contactForm.email}
+                    onChange={(e) => setContactForm({ ...contactForm, email: e.target.value })}
+                    className="bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+                <input
+                  required
+                  type="text"
+                  placeholder="Subject"
+                  value={contactForm.subject}
+                  onChange={(e) => setContactForm({ ...contactForm, subject: e.target.value })}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-emerald-500"
+                />
+                <textarea
+                  required
+                  rows={4}
+                  placeholder="Write your message..."
+                  value={contactForm.message}
+                  onChange={(e) => setContactForm({ ...contactForm, message: e.target.value })}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-emerald-500"
+                />
+                <button
+                  type="submit"
+                  className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm"
+                >
+                  Send Message
+                </button>
+              </form>
+            )}
+          </div>
+        </main>
+      )}
 
       {/* ==================================================================== */}
       {/* VIEW 1: PUBLIC MOBILE SCANNER GATE                                   */}
@@ -2613,6 +3550,8 @@ export default function App() {
                   {[
                     { id: 'overview', label: 'Live Analytics & Override', icon: Users },
                     { id: 'attendance', label: 'Student Meal History', icon: CalendarDays },
+                    { id: 'reports', label: `Reports (${issueReports.filter((r) => r.status !== 'Resolved').length})`, icon: MessageSquareWarning },
+                    { id: 'cms', label: 'Website News CMS', icon: Newspaper },
                     { id: 'students', label: 'Excel/CSV Import & Registry', icon: FileSpreadsheet },
                     { id: 'cards', label: 'Printable QR ID Cards', icon: Printer },
                     { id: 'violations', label: `Violations (${violations.length})`, icon: AlertTriangle },
@@ -2746,6 +3685,182 @@ export default function App() {
                   onChangePeriodDays={setHistoryPeriodDays}
                   allowStudentDropdown={true}
                 />
+              )}
+
+              {/* TAB 1C: CAMPUS ISSUE REPORTS INBOX */}
+              {adminTab === 'reports' && (
+                <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 space-y-5">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h3 className="text-lg font-bold text-white flex items-center gap-2">
+                        <Flag className="w-5 h-5 text-rose-400" />
+                        <span>Submitted Campus Issue Reports ({issueReports.length})</span>
+                      </h3>
+                      <p className="text-xs text-slate-400 mt-0.5">
+                        Review issues reported by students and staff with their verified Wachemo University ID.
+                      </p>
+                    </div>
+                  </div>
+
+                  {issueReports.length === 0 ? (
+                    <div className="text-center py-12 text-slate-500 text-sm">
+                      No campus issue reports submitted yet.
+                    </div>
+                  ) : (
+                    <div className="space-y-3">
+                      {issueReports.map((r) => (
+                        <div
+                          key={r.id}
+                          className="bg-slate-950 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-3"
+                        >
+                          <div className="flex flex-wrap items-start justify-between gap-3">
+                            <div>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span
+                                  className={`px-2 py-0.5 rounded text-[10px] font-black uppercase ${
+                                    r.urgency === 'High'
+                                      ? 'bg-rose-500/20 text-rose-300'
+                                      : r.urgency === 'Medium'
+                                      ? 'bg-amber-500/20 text-amber-300'
+                                      : 'bg-sky-500/20 text-sky-300'
+                                  }`}
+                                >
+                                  {r.urgency}
+                                </span>
+                                <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-200 text-[10px] font-bold">
+                                  {r.category}
+                                </span>
+                                <span className="font-mono text-xs font-bold text-emerald-400">
+                                  ID: {r.universityId}
+                                </span>
+                              </div>
+                              <div className="text-sm font-bold text-white mt-1.5">
+                                {r.fullName} <span className="text-xs font-normal text-slate-400">• {r.department} • {r.location}</span>
+                              </div>
+                            </div>
+                            <span
+                              className={`px-2.5 py-1 rounded-full text-[11px] font-bold ${
+                                r.status === 'Resolved'
+                                  ? 'bg-emerald-500/20 text-emerald-300'
+                                  : r.status === 'In Progress'
+                                  ? 'bg-amber-500/20 text-amber-300'
+                                  : 'bg-rose-500/20 text-rose-300'
+                              }`}
+                            >
+                              {r.status}
+                            </span>
+                          </div>
+
+                          <p className="text-xs sm:text-sm text-slate-300 leading-relaxed bg-slate-900/60 p-3 rounded-xl border border-slate-800/80">
+                            {r.description}
+                          </p>
+
+                          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                            <span className="text-[11px] text-slate-500">
+                              {new Date(r.timestamp).toLocaleString()}
+                            </span>
+                            <div className="flex flex-wrap gap-1.5">
+                              <button
+                                onClick={() => handleUpdateIssueStatus(r, 'In Progress')}
+                                className="px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 text-xs font-bold"
+                              >
+                                In Progress
+                              </button>
+                              <button
+                                onClick={() => handleUpdateIssueStatus(r, 'Resolved')}
+                                className="px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 text-xs font-bold"
+                              >
+                                Mark Resolved
+                              </button>
+                              <button
+                                onClick={() => handleDeleteIssueReport(r.id)}
+                                className="p-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-400"
+                                title="Delete Report"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* TAB 1D: WEBSITE NEWS & ANNOUNCEMENTS CMS */}
+              {adminTab === 'cms' && (
+                <div className="space-y-6">
+                  <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6">
+                    <h3 className="text-lg font-bold text-white mb-1 flex items-center gap-2">
+                      <Newspaper className="w-5 h-5 text-emerald-400" />
+                      <span>Publish Live Website News / Announcement</span>
+                    </h3>
+                    <p className="text-xs text-slate-400 mb-4">
+                      Posts added here immediately appear on the public <strong>News &amp; Events</strong> page across the entire university website.
+                    </p>
+                    <form onSubmit={handleAddSiteNews} className="space-y-3">
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <input
+                          required
+                          type="text"
+                          placeholder="Headline / Title"
+                          value={newNewsItem.title}
+                          onChange={(e) => setNewNewsItem({ ...newNewsItem, title: e.target.value })}
+                          className="sm:col-span-2 bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-sm text-white focus:outline-none focus:border-emerald-500"
+                        />
+                        <select
+                          value={newNewsItem.category}
+                          onChange={(e) => setNewNewsItem({ ...newNewsItem, category: e.target.value })}
+                          className="bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-emerald-500"
+                        >
+                          <option value="Announcement">Announcement</option>
+                          <option value="Academic Notice">Academic Notice</option>
+                          <option value="Digital Campus">Digital Campus</option>
+                          <option value="Event">Event</option>
+                          <option value="Community">Community</option>
+                        </select>
+                      </div>
+                      <textarea
+                        required
+                        rows={3}
+                        placeholder="Write the full announcement details..."
+                        value={newNewsItem.body}
+                        onChange={(e) => setNewNewsItem({ ...newNewsItem, body: e.target.value })}
+                        className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-sm text-white focus:outline-none focus:border-emerald-500"
+                      />
+                      <button
+                        type="submit"
+                        className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm"
+                      >
+                        Publish to Website
+                      </button>
+                    </form>
+                  </div>
+
+                  <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 space-y-3">
+                    <h4 className="text-sm font-bold text-white">Published News Posts ({siteNews.length})</h4>
+                    {siteNews.map((n) => (
+                      <div key={n.id || n.title} className="bg-slate-950 border border-slate-800 rounded-2xl p-4 flex items-start justify-between gap-3">
+                        <div>
+                          <div className="flex items-center gap-2 text-[11px]">
+                            <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 font-bold">{n.category}</span>
+                            <span className="text-slate-500">{n.date}</span>
+                          </div>
+                          <div className="font-bold text-white text-sm mt-1">{n.title}</div>
+                          <p className="text-xs text-slate-400 mt-1">{n.body}</p>
+                        </div>
+                        <button
+                          onClick={() => handleDeleteSiteNews(n.id)}
+                          className="p-2 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 shrink-0"
+                          title="Delete Post"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
               )}
 
               {/* TAB 2: EXCEL / CSV IMPORT & STUDENT REGISTRY */}
@@ -3243,15 +4358,30 @@ export default function App() {
                         rows={3}
                         value={firebaseConfigInput}
                         onChange={(e) => setFirebaseConfigInput(e.target.value)}
-                        placeholder='Paste firebaseConfig JSON here, e.g. {"apiKey":"AIza...","projectId":"wachemo-cafeteria",...}'
+                        placeholder={
+                          initialFirebaseConfig
+                            ? `Connected to ${initialFirebaseConfig.projectId} (Saved permanently on this device)`
+                            : 'Paste firebaseConfig JSON here, e.g. {"apiKey":"AIza...","projectId":"wachemo-cafeteria",...}'
+                        }
                         className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-xs font-mono text-white focus:outline-none focus:border-emerald-500"
                       />
-                      <button
-                        type="submit"
-                        className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-white font-bold text-xs"
-                      >
-                        Connect Firebase Config
-                      </button>
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="submit"
+                          className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs"
+                        >
+                          Save &amp; Connect Firebase
+                        </button>
+                        {initialFirebaseConfig && (
+                          <button
+                            type="button"
+                            onClick={handleCopyAutoSetupLink}
+                            className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-emerald-300 font-bold text-xs"
+                          >
+                            Copy Auto-Setup Link for Other Devices
+                          </button>
+                        )}
+                      </div>
                     </form>
                   </div>
 
