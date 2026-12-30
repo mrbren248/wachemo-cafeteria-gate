@@ -313,149 +313,6 @@ function playTone(type, muted) {
 }
 
 // ============================================================================
-// GEMINI VISION COMPLIANCE & ANTI-CARD-SHARING INSPECTOR
-// ============================================================================
-async function extractBase64FromPhotoUrl(photoUrl) {
-  try {
-    if (!photoUrl || photoUrl.startsWith('data:image/svg+xml')) return null;
-    if (photoUrl.startsWith('data:image/')) {
-      const [header, data] = photoUrl.split(',');
-      const mimeMatch = header.match(/data:(image\/[^;]+)/);
-      return { mimeType: mimeMatch ? mimeMatch[1] : 'image/jpeg', data };
-    }
-    if (photoUrl.startsWith('https://')) {
-      const res = await fetch(photoUrl);
-      const blob = await res.blob();
-      return await new Promise((resolve) => {
-        const reader = new FileReader();
-        reader.onloadend = () => {
-          const result = String(reader.result || '');
-          const [header, data] = result.split(',');
-          const mimeMatch = header.match(/data:(image\/[^;]+)/);
-          resolve(data ? { mimeType: mimeMatch ? mimeMatch[1] : 'image/jpeg', data } : null);
-        };
-        reader.onerror = () => resolve(null);
-        reader.readAsDataURL(blob);
-      });
-    }
-  } catch (e) {}
-  return null;
-}
-
-async function analyzeStudentComplianceWithGemini(base64Jpeg, student, overrideApiKey = '') {
-  const rawKey = overrideApiKey || import.meta.env.VITE_GEMINI_API_KEY || '';
-  const apiKey = String(rawKey).replace(/\s+/g, '');
-  if (!apiKey) {
-    return {
-      passed: false,
-      violationReason: 'Gemini API Key missing. Paste your Google AI Studio key in Admin Portal → Meal Windows & Security.'
-    };
-  }
-
-  const referencePortrait = await extractBase64FromPhotoUrl(student.photoUrl);
-
-  const prompt = `You are the Wachemo University Cafeteria Gate AI Compliance & Facial Identity Inspector.
-${referencePortrait
-  ? 'Image 1 is the LIVE CAMERA FRAME at the cafeteria gate. Image 2 is the REGISTERED PORTRAIT PHOTO of the QR ID owner.'
-  : 'Image 1 is the LIVE CAMERA FRAME at the cafeteria gate.'}
-Student Name: ${student.fullName}, Registered Gender: ${student.gender}.
-
-Enforce these strict cafeteria entry rules:
-1. ANTI-CARD-SHARING FACE & GENDER MATCH:
-   - First, check if a real person's face and upper body are clearly visible in Image 1 (if someone only holds a QR card without showing their face, set passed=false and identityMismatchDetected=true).
-   - Check if the person's apparent gender matches Registered Gender (${student.gender}).
-   ${referencePortrait ? '- Compare the face in Image 1 (Live Camera) with Image 2 (Registered Portrait). If they are clearly DIFFERENT people (someone trying to eat with another student\'s QR card), set passed=false, identityMismatchDetected=true, and explain the mismatch.' : ''}
-2. NO RELIGIOUS ATTIRE: Check if the person in Image 1 is wearing overt religious garments or head coverings (e.g., hijab/niqab, netela/religious shawls, religious robes).
-3. NO SHORT SKIRTS: Check if the person in Image 1 is wearing a short skirt above the knee.
-4. MEN HAIR <= 3CM: If the student is Male (or appears male), check if hair length exceeds approximately 3cm (long afro, braids, dreadlocks, or bushy hair > 3cm).
-
-Respond ONLY with valid JSON matching this exact schema:
-{
-  "passed": boolean,
-  "religiousAttireDetected": boolean,
-  "shortSkirtDetected": boolean,
-  "longHairMenDetected": boolean,
-  "identityMismatchDetected": boolean,
-  "violationReason": "short clear explanation if passed is false, otherwise empty string"
-}`;
-
-  const parts = [
-    { text: prompt },
-    { inline_data: { mime_type: 'image/jpeg', data: base64Jpeg } }
-  ];
-
-  if (referencePortrait && referencePortrait.data) {
-    parts.push({
-      inline_data: {
-        mime_type: referencePortrait.mimeType,
-        data: referencePortrait.data
-      }
-    });
-  }
-
-  try {
-    const modelsToTry = [
-      'gemini-3.5-flash-lite',
-      'gemini-3-flash-preview',
-      'gemini-2.5-flash-lite'
-    ];
-
-    let response = null;
-    let lastApiMsg = 'Network/API Key error';
-
-    for (const modelName of modelsToTry) {
-      response = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(apiKey)}`,
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-goog-api-key': apiKey
-          },
-          body: JSON.stringify({
-            contents: [{ parts }],
-            generationConfig: {
-              responseMimeType: 'application/json',
-              temperature: 0.1
-            }
-          })
-        }
-      );
-
-      if (response.ok) break;
-
-      const errData = await response.json().catch(() => ({}));
-      lastApiMsg = errData?.error?.message || `HTTP ${response.status}`;
-      if (response.status !== 404 && response.status !== 400) {
-        throw new Error(lastApiMsg);
-      }
-    }
-
-    if (!response || !response.ok) {
-      throw new Error(lastApiMsg);
-    }
-
-    const result = await response.json();
-    const rawText = result?.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
-    const parsed = JSON.parse(rawText);
-    return {
-      passed: Boolean(parsed.passed),
-      religiousAttireDetected: Boolean(parsed.religiousAttireDetected),
-      shortSkirtDetected: Boolean(parsed.shortSkirtDetected),
-      longHairMenDetected: Boolean(parsed.longHairMenDetected),
-      identityMismatchDetected: Boolean(parsed.identityMismatchDetected),
-      violationReason: parsed.violationReason || ''
-    };
-  } catch (err) {
-    console.error('Gemini Vision inspection error:', err);
-    return {
-      passed: false,
-      violationReason: `AI Vision check failed (${err.message || 'Network/API Key error'}). Check LTE or verify your Gemini API key in Admin Settings.`
-    };
-  }
-}
-// Removed Gemini Vision Compliance & Anti-Card-Sharing Inspector
-// ============================================================================
 // ZERO-DEPENDENCY LOCAL QR CODE GENERATOR (INSTANT, ZERO "QR..." DELAY)
 // ============================================================================
 function createDeterministicQrCanvas(text, size = 160) {
@@ -1136,56 +993,17 @@ export default function App() {
   };
 
   // --------------------------------------------------------------------------
-  // 0. ADMIN BRUTE-FORCE LOCKOUT TIMER & 15-MIN INACTIVITY AUTO-LOCK
-  // --------------------------------------------------------------------------
-  useEffect(() => {
-    if (!lockoutUntil) return;
-    const interval = setInterval(() => {
-      const remaining = Math.ceil((lockoutUntil - Date.now()) / 1000);
-      if (remaining <= 0) {
-        setLockoutUntil(0);
-        setLockoutSecondsLeft(0);
-        setFailedPinAttempts(0);
-        setAdminAuthError('');
-      } else {
-        setLockoutSecondsLeft(remaining);
-      }
-    }, 500);
-    return () => clearInterval(interval);
-  }, [lockoutUntil]);
-
-  useEffect(() => {
-    if (!adminUnlocked) return;
-    const updateActivity = () => {
-      lastAdminActivityRef.current = Date.now();
-    };
-    window.addEventListener('touchstart', updateActivity);
-    window.addEventListener('click', updateActivity);
-    window.addEventListener('keydown', updateActivity);
-
-    const idleCheck = setInterval(() => {
-      if (Date.now() - lastAdminActivityRef.current > 15 * 60 * 1000) {
-        setAdminUnlocked(false);
-        showToast('Admin Portal auto-locked due to inactivity', 'info');
-      }
-    }, 15000);
-
-    return () => {
-      window.removeEventListener('touchstart', updateActivity);
-      window.removeEventListener('click', updateActivity);
-      window.removeEventListener('keydown', updateActivity);
-      clearInterval(idleCheck);
-    };
-  }, [adminUnlocked]);
-
-  // --------------------------------------------------------------------------
-  // 1. FIREBASE AUTHENTICATION
+  // 1. FIREBASE AUTHENTICATION (AUTO-CONNECT & AUTO-RETRY ON NETWORK RECOVERY)
   // --------------------------------------------------------------------------
   useEffect(() => {
     if (!firebaseApp || !auth) {
       setUser({ uid: 'local-preview-admin', isAnonymous: true });
       return;
     }
+
+    let retryTimer = null;
+    let isMounted = true;
+
     const initAuth = async () => {
       try {
         if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
@@ -1194,19 +1012,39 @@ export default function App() {
           await signInAnonymously(auth);
         }
       } catch (err) {
-        console.error('Auth error:', err);
+        console.error('Auth error (auto-retrying):', err);
+        if (!isMounted) return;
         setCloudStatus({
-          state: 'error',
-          message: `Auth error (${err.code || err.message}) — Enable Anonymous Sign-In in Firebase Console`
+          state: 'connecting',
+          message: `Reconnecting to Firebase (${err.code || 'network'})...`
         });
-        setUser({ uid: 'local-preview-admin', isAnonymous: true });
+        setUser((prev) => prev || { uid: 'local-preview-admin', isAnonymous: true });
+        retryTimer = setTimeout(initAuth, 5000);
       }
     };
+
     initAuth();
+
+    const handleOnline = () => {
+      if (isMounted) initAuth();
+    };
+    window.addEventListener('online', handleOnline);
+
     const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
-      setUser(currentUser || { uid: 'local-preview-admin', isAnonymous: true });
+      if (!isMounted) return;
+      if (currentUser) {
+        setUser(currentUser);
+      } else {
+        setUser((prev) => prev || { uid: 'local-preview-admin', isAnonymous: true });
+      }
     });
-    return () => unsubscribe();
+
+    return () => {
+      isMounted = false;
+      if (retryTimer) clearTimeout(retryTimer);
+      window.removeEventListener('online', handleOnline);
+      unsubscribe();
+    };
   }, []);
 
   // --------------------------------------------------------------------------
@@ -1478,78 +1316,6 @@ export default function App() {
           ? 'Verified via Admin Override'
           : 'QR ID & Duplicate Lock Verified'
       });
-        setIsProcessingScan(false);
-        return;
-      }
-
-      if (!isManualOverride && activeFrame && liveAiPreviewMode) {
-        const aiResult = await analyzeStudentComplianceWithGemini(activeFrame, student, storedGeminiKey);
-        if (aiResult && aiResult.passed === false) {
-          playTone('error', muted);
-          const reasons = [];
-          if (aiResult.identityMismatchDetected) reasons.push('Face does NOT match registered ID owner (Card sharing blocked)');
-          if (aiResult.religiousAttireDetected) reasons.push('Religious attire prohibited');
-          if (aiResult.shortSkirtDetected) reasons.push('Short skirt prohibited');
-          if (aiResult.longHairMenDetected) reasons.push('Men hair exceeds 3cm limit');
-          const combinedReason = reasons.length > 0 ? reasons.join(' • ') : sanitizeText(aiResult.violationReason || 'Dress/grooming/identity violation', 160);
-
-          const violationObj = {
-            id: `VIO-${Date.now()}`,
-            docId: `VIO-${Date.now()}`,
-            studentId: student.id,
-            studentName: student.fullName,
-            reason: combinedReason,
-            type: aiResult.identityMismatchDetected ? 'CARD_SHARING_FRAUD' : 'DRESS_GROOMING_VIOLATION',
-            mealWindow: activeMeal.key,
-            dateKey: todayKey,
-            timestamp: Date.now()
-          };
-          setViolations((prev) => [violationObj, ...prev]);
-          if (db) {
-            setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'violations', violationObj.id), violationObj).catch(() => {});
-          }
-
-          setGateFeedback({
-            status: 'rejected',
-            title: aiResult.identityMismatchDetected ? 'ID CARD MISMATCH' : 'DRESS / GROOMING VIOLATION',
-            subtitle: combinedReason,
-            student,
-            details: 'Each student must present their own QR ID card and meet cafeteria grooming rules.'
-          });
-          setIsProcessingScan(false);
-          return;
-        }
-      }
-
-      // Approve & Log Meal Check-In (Optimistic local + Firestore cloud sync)
-      const checkInId = `${todayKey}_${activeMeal.key}_${student.id}_${Date.now()}`;
-      const checkInRecord = {
-        id: checkInId,
-        docId: checkInId,
-        studentId: student.id,
-        studentName: student.fullName,
-        department: student.department || 'General',
-        mealWindow: activeMeal.key,
-        mealLabel: activeMeal.label,
-        dateKey: todayKey,
-        timestamp: Date.now(),
-        method: isManualOverride ? 'Admin Override' : liveAiPreviewMode ? 'QR + AI Vision' : 'QR ID Only'
-      };
-
-      setCheckIns((prev) => [checkInRecord, ...prev]);
-      playTone('success', muted);
-
-      setGateFeedback({
-        status: 'approved',
-        title: 'ACCESS GRANTED',
-        subtitle: `Enjoy your ${activeMeal.label}, ${student.fullName}!`,
-        student,
-        details: isManualOverride
-          ? 'Verified via Admin Override'
-          : liveAiPreviewMode
-          ? 'QR ID & Dress/Hair Compliance Verified'
-          : 'QR ID Verified (AI Inspector Off)'
-      });
 
       if (db) {
         setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'checkins', checkInId), checkInRecord).catch((err) => {
@@ -1658,7 +1424,6 @@ export default function App() {
       if (scanIntervalRef.current) clearInterval(scanIntervalRef.current);
     };
   }, [cameraActive, isProcessingScan, students, todaysCheckIns, activeMeal, muted]);
-  }, [cameraActive, isProcessingScan, students, todaysCheckIns, activeMeal, liveAiPreviewMode, muted]);
 
   // --------------------------------------------------------------------------
   // 6. EXCEL (.XLSX) & CSV BATCH STUDENT UPLOADER (SANITIZED)
@@ -2305,6 +2070,167 @@ export default function App() {
           </nav>
         </div>
       </header>
+
+      {/* ==================================================================== */}
+      {/* VIEW 1: PUBLIC MOBILE SCANNER GATE                                   */}
+      {/* ==================================================================== */}
+      {activeRoute === 'scanner' && (
+        <main className="max-w-3xl mx-auto px-4 py-6 space-y-6">
+          <div className="grid grid-cols-2 gap-3">
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-3.5 text-center flex flex-col justify-center">
+              <div className="text-[11px] text-slate-400">Meal Window</div>
+              <div
+                className={`text-sm font-extrabold mt-0.5 truncate ${
+                  activeMeal.key === 'closed' ? 'text-amber-400' : 'text-emerald-400'
+                }`}
+              >
+                {activeMeal.shortLabel}
+              </div>
+            </div>
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-3.5 text-center flex flex-col justify-center">
+              <div className="text-[11px] text-slate-400">Served Today</div>
+              <div className="text-xl font-black text-white mt-0.5 leading-tight">
+                {mealCountsToday.total}
+              </div>
+            </div>
+          </div>
+
+          <div className="bg-slate-900 border border-slate-800 rounded-3xl overflow-hidden shadow-2xl">
+            <div className="p-4 border-b border-slate-800 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Camera className="w-5 h-5 text-emerald-400" />
+                <span className="font-bold text-sm sm:text-base">Live QR ID Scanner</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => setMuted(!muted)}
+                  className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300"
+                  title={muted ? 'Unmute Alerts' : 'Mute Alerts'}
+                >
+                  {muted ? <VolumeX className="w-4 h-4 text-rose-400" /> : <Volume2 className="w-4 h-4 text-emerald-400" />}
+                </button>
+                {cameraActive ? (
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      onClick={toggleCameraFacing}
+                      className="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-bold"
+                    >
+                      Flip Cam
+                    </button>
+                    <button
+                      onClick={stopCamera}
+                      className="px-3 py-1.5 rounded-xl bg-rose-600/20 text-rose-300 border border-rose-500/30 text-xs font-bold"
+                    >
+                      Stop
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    onClick={() => startCamera()}
+                    className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow"
+                  >
+                    Start Camera
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="relative h-[55vh] min-h-[360px] max-h-[500px] w-full bg-slate-950 flex items-center justify-center overflow-hidden">
+              <video
+                ref={videoRef}
+                playsInline
+                muted
+                className={`w-full h-full object-cover ${cameraActive ? 'block' : 'hidden'}`}
+              />
+              <canvas ref={canvasRef} className="hidden" />
+
+              {cameraActive ? (
+                <div className="absolute inset-0 pointer-events-none flex flex-col items-center justify-between py-6 px-4">
+                  <div className="bg-slate-950/75 backdrop-blur-md px-3.5 py-1 rounded-full text-[11px] font-semibold text-slate-200 border border-white/15">
+                    Hold Student QR ID Card Inside Frame
+                  </div>
+                  <div className="w-64 h-64 sm:w-72 sm:h-72 border-2 border-emerald-400/80 rounded-3xl relative shadow-[0_0_0_9999px_rgba(2,6,23,0.42)]">
+                    <div className="absolute -top-1 -left-1 w-6 h-6 border-t-4 border-l-4 border-emerald-400 rounded-tl-xl" />
+                    <div className="absolute -top-1 -right-1 w-6 h-6 border-t-4 border-r-4 border-emerald-400 rounded-tr-xl" />
+                    <div className="absolute -bottom-1 -left-1 w-6 h-6 border-b-4 border-l-4 border-emerald-400 rounded-bl-xl" />
+                    <div className="absolute -bottom-1 -right-1 w-6 h-6 border-b-4 border-r-4 border-emerald-400 rounded-br-xl" />
+                  </div>
+                  <div className="bg-slate-950/85 backdrop-blur-md px-4 py-1.5 rounded-full text-xs font-medium text-emerald-300 border border-emerald-500/30">
+                    {isProcessingScan ? 'Verifying QR ID & Duplicate Lock...' : 'Ready — Scan QR Card'}
+                  </div>
+                </div>
+              ) : (
+                <div className="p-8 text-center max-w-sm">
+                  <div className="w-16 h-16 rounded-2xl bg-slate-900 border border-slate-800 flex items-center justify-center mx-auto mb-4">
+                    <QrCode className="w-8 h-8 text-emerald-400" />
+                  </div>
+                  <h3 className="font-bold text-lg text-white mb-1">Camera Gate Standby</h3>
+                  <p className="text-xs sm:text-sm text-slate-400 mb-5">
+                    Tap below to open your camera and scan student QR ID cards with automatic duplicate-meal blocking.
+                  </p>
+                  {cameraError && (
+                    <div className="mb-4 p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300">
+                      {cameraError}
+                    </div>
+                  )}
+                  <button
+                    onClick={() => startCamera()}
+                    className="w-full py-3.5 px-6 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm shadow-lg shadow-emerald-600/25 flex items-center justify-center gap-2"
+                  >
+                    <Camera className="w-5 h-5" />
+                    <span>Activate Entrance Scanner</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+            <div className="flex items-center justify-between mb-3">
+              <span className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                Quick Gate Check / Test Student ID
+              </span>
+              <span className="text-[11px] text-emerald-400 font-semibold">
+                QR ID + Duplicate Lock
+              </span>
+            </div>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                processStudentEntry(manualTestId, null, false);
+                setManualTestId('');
+              }}
+              className="flex gap-2"
+            >
+              <input
+                type="text"
+                value={manualTestId}
+                onChange={(e) => setManualTestId(e.target.value)}
+                placeholder="Enter Student ID (e.g. WCU150101)..."
+                className="flex-1 bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+              />
+              <button
+                type="submit"
+                disabled={isProcessingScan || !manualTestId.trim()}
+                className="px-5 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white font-bold text-sm"
+              >
+                Verify
+              </button>
+            </form>
+            <div className="mt-3 flex flex-wrap gap-1.5">
+              {students.slice(0, 4).map((st) => (
+                <button
+                  key={st.id}
+                  onClick={() => processStudentEntry(st.id, null, false)}
+                  className="text-xs bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-300 px-2.5 py-1.5 rounded-lg transition"
+                >
+                  Tap Test: <span className="font-mono text-emerald-400">{st.id}</span> ({st.fullName.split(' ')[0]})
+                </button>
+              ))}
+            </div>
+          </div>
+        </main>
+      )}
 
       {/* ==================================================================== */}
       {/* VIEW 2: ADMIN DASHBOARD (/admin)                                     */}
