@@ -120,53 +120,53 @@ if (initialFirebaseConfig && initialFirebaseConfig.apiKey) {
 }
 
 // ============================================================================
-// DEFAULT CONSTANTS & SECURITY UTILITIES
-// ============================================================================
-const DEFAULT_MEAL_WINDOWS = {
-  breakfast: { label: 'Breakfast', start: '06:30', end: '08:30' },
-  lunch: { label: 'Lunch', start: '11:30', end: '13:30' },
-  dinner: { label: 'Dinner', start: '16:30', end: '19:00' }
-};
-
-const SAMPLE_STUDENTS = [
-  { id: 'WCU150101', fullName: 'Abebe Kebede', department: 'Software Engineering', gender: 'Male', year: '3rd', status: 'Active', photoUrl: '' },
-  { id: 'WCU150102', fullName: 'Tigist Hailemariam', department: 'Computer Science', gender: 'Female', year: '2nd', status: 'Active', photoUrl: '' },
-  { id: 'WCU150103', fullName: 'Dawit Tadesse', department: 'Civil Engineering', gender: 'Male', year: '4th', status: 'Active', photoUrl: '' },
-  { id: 'WCU150104', fullName: 'Meron Girma', department: 'Medicine', gender: 'Female', year: '3rd', status: 'Active', photoUrl: '' },
-  { id: 'WCU150105', fullName: 'Bereket Alemu', department: 'Electrical Engineering', gender: 'Male', year: '1st', status: 'Active', photoUrl: '' },
-  { id: 'WCU150106', fullName: 'Selamawit Bekele', department: 'Accounting & Finance', gender: 'Female', year: '2nd', status: 'Active', photoUrl: '' }
-];
-
-// Custom Wachemo University Main Gate Emblem (Cantilevered Slanted Wing Architecture)
+// Custom Wachemo Lunch Emblem (Dining Shield with Fork, Spoon & Smart Check)
 const WachemoGateLogo = ({ className = 'w-11 h-11' }) => (
   <svg
     viewBox="0 0 64 64"
     fill="none"
     xmlns="http://www.w3.org/2000/svg"
     className={className}
-    aria-label="Wachemo University Main Gate Logo"
+    aria-label="Wachemo Lunch Logo"
   >
     <defs>
-      <linearGradient id="wcuGateBg" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+      <linearGradient id="wcuLunchBg" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
         <stop offset="0%" stopColor="#0f172a" />
         <stop offset="55%" stopColor="#064e3b" />
         <stop offset="100%" stopColor="#059669" />
       </linearGradient>
-      <linearGradient id="wcuWing" x1="10" y1="42" x2="46" y2="12" gradientUnits="userSpaceOnUse">
-        <stop offset="0%" stopColor="#e2e8f0" />
-        <stop offset="100%" stopColor="#ffffff" />
+      <linearGradient id="wcuGold" x1="16" y1="16" x2="48" y2="48" gradientUnits="userSpaceOnUse">
+        <stop offset="0%" stopColor="#fde68a" />
+        <stop offset="100%" stopColor="#f59e0b" />
       </linearGradient>
     </defs>
-    <rect width="64" height="64" rx="16" fill="url(#wcuGateBg)" />
-    <rect x="2" y="2" width="60" height="60" rx="14" stroke="#ffffff" strokeOpacity="0.22" strokeWidth="1.5" />
-    <path d="M8 36L40 12L48 16L14 40L8 36Z" fill="url(#wcuWing)" />
-    <path d="M35 16L48 16L41 44H28L35 16Z" fill="#cbd5e1" />
-    <circle cx="38" cy="27" r="4.2" fill="#059669" stroke="#ffffff" strokeWidth="1.2" />
-    <circle cx="38" cy="27" r="1.6" fill="#FBBF24" />
-    <path d="M27 38H56V44H24L27 38Z" fill="#475569" />
-    <rect x="29" y="40.3" width="24" height="1.5" rx="0.75" fill="#FBBF24" />
-    <path d="M8 44H56V48C56 49.657 54.657 51 53 51H11C9.343 51 8 49.657 8 48V44Z" fill="#10b981" />
-    <path d="M12 47.5H52" stroke="#ffffff" strokeOpacity="0.45" strokeWidth="1.2" strokeLinecap="round" />
+    {/* Rounded App Icon Badge */}
+    <rect width="64" height="64" rx="16" fill="url(#wcuLunchBg)" />
+    <rect x="2" y="2" width="60" height="60" rx="14" stroke="#10b981" strokeOpacity="0.45" strokeWidth="1.5" />
+    {/* Subtle Collegiate Shield Outline */}
+    <path
+      d="M32 10L48 16V31C48 42.5 40.8 50.2 32 54C23.2 50.2 16 42.5 16 31V16L32 10Z"
+      fill="#022c22"
+      fillOpacity="0.65"
+      stroke="url(#wcuGold)"
+      strokeWidth="2"
+      strokeLinejoin="round"
+    />
+    {/* Dining Plate Circle */}
+    <circle cx="32" cy="33" r="10.5" stroke="#34d399" strokeWidth="1.8" strokeOpacity="0.85" />
+    {/* Fork (Left) */}
+    <path
+      d="M27.5 23V30M25.5 23V27.5C25.5 29 26.5 30 27.5 30M29.5 23V27.5C29.5 29 28.5 30 27.5 30M27.5 30V41"
+      stroke="#ffffff"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+    {/* Spoon (Right) */}
+    <ellipse cx="36.5" cy="26.5" rx="2.7" ry="3.8" fill="url(#wcuGold)" />
+    <path d="M36.5 30.3V41" stroke="url(#wcuGold)" strokeWidth="2" strokeLinecap="round" />
+    {/* Top Spark/Star */}
+    <path d="M32 15.5L33.1 18.2L35.8 19.3L33.1 20.4L32 23.1L30.9 20.4L28.2 19.3L30.9 18.2L32 15.5Z" fill="#fde68a" />
   </svg>
 );
 
@@ -2074,7 +2074,7 @@ export default function App() {
             <WachemoGateLogo className="w-9 h-9 sm:w-11 sm:h-11 shrink-0 shadow-lg shadow-emerald-500/20 rounded-2xl" />
             <div className="min-w-0">
               <div className="font-extrabold text-xs sm:text-base leading-tight text-white truncate">
-                Wachemo Gate
+                Wachemo Lunch
               </div>
               <div className="mt-0.5 flex items-center gap-1.5">
                 <span
