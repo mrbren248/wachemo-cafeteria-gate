@@ -454,7 +454,7 @@ Respond ONLY with valid JSON matching this exact schema:
     };
   }
 }
-
+// Removed Gemini Vision Compliance & Anti-Card-Sharing Inspector
 // ============================================================================
 // ZERO-DEPENDENCY LOCAL QR CODE GENERATOR (INSTANT, ZERO "QR..." DELAY)
 // ============================================================================
@@ -1064,8 +1064,6 @@ export default function App() {
   const [mealWindows, setMealWindows] = useState(DEFAULT_MEAL_WINDOWS);
   const [overrideActiveWindow, setOverrideActiveWindow] = useState('auto');
   const [storedPinHash, setStoredPinHash] = useState('');
-  const [storedGeminiKey, setStoredGeminiKey] = useState('');
-  const [geminiKeyInput, setGeminiKeyInput] = useState('');
   const [newPinInput, setNewPinInput] = useState('');
   const [confirmPinInput, setConfirmPinInput] = useState('');
   const [dbReady, setDbReady] = useState(false);
@@ -1095,7 +1093,6 @@ export default function App() {
   const [isProcessingScan, setIsProcessingScan] = useState(false);
   const [gateFeedback, setGateFeedback] = useState(null);
   const [manualTestId, setManualTestId] = useState('');
-  const [liveAiPreviewMode, setLiveAiPreviewMode] = useState(true);
 
   // Admin Dashboard State
   const [adminTab, setAdminTab] = useState('overview');
@@ -1287,7 +1284,6 @@ export default function App() {
           const data = docSnap.data();
           if (data.windows) setMealWindows(data.windows);
           if (data.overrideActiveWindow) setOverrideActiveWindow(data.overrideActiveWindow);
-          if (data.geminiApiKey) setStoredGeminiKey(String(data.geminiApiKey));
           if (data.adminPinHash) {
             setStoredPinHash(String(data.adminPinHash));
           } else if (data.adminPin) {
@@ -1455,17 +1451,33 @@ export default function App() {
         return;
       }
 
-      const activeFrame = frameBase64 || captureCurrentVideoFrameBase64();
+      // Approve & Log Meal Check-In (Optimistic local + Firestore cloud sync)
+      const checkInId = `${todayKey}_${activeMeal.key}_${student.id}_${Date.now()}`;
+      const checkInRecord = {
+        id: checkInId,
+        docId: checkInId,
+        studentId: student.id,
+        studentName: student.fullName,
+        department: student.department || 'General',
+        mealWindow: activeMeal.key,
+        mealLabel: activeMeal.label,
+        dateKey: todayKey,
+        timestamp: Date.now(),
+        method: isManualOverride ? 'Admin Override' : 'QR ID Verified'
+      };
 
-      if (!isManualOverride && liveAiPreviewMode && !activeFrame) {
-        playTone('error', muted);
-        setGateFeedback({
-          status: 'rejected',
-          title: 'CAMERA REQUIRED FOR AI RULES',
-          subtitle: 'AI Inspector is ON. Start the camera so Gemini Vision can verify dress code & hair length.',
-          student,
-          details: 'Tap "Start Camera" above or switch AI Inspector to "QR Only".'
-        });
+      setCheckIns((prev) => [checkInRecord, ...prev]);
+      playTone('success', muted);
+
+      setGateFeedback({
+        status: 'approved',
+        title: 'ACCESS GRANTED',
+        subtitle: `Enjoy your ${activeMeal.label}, ${student.fullName}!`,
+        student,
+        details: isManualOverride
+          ? 'Verified via Admin Override'
+          : 'QR ID & Duplicate Lock Verified'
+      });
         setIsProcessingScan(false);
         return;
       }
@@ -1638,14 +1650,14 @@ export default function App() {
       });
 
       if (qrCode && qrCode.data) {
-        const compactFrame = captureCurrentVideoFrameBase64() || canvas.toDataURL('image/jpeg', 0.65).split(',')[1];
-        processStudentEntry(qrCode.data, compactFrame, false);
+        processStudentEntry(qrCode.data, null, false);
       }
     }, 350);
 
     return () => {
       if (scanIntervalRef.current) clearInterval(scanIntervalRef.current);
     };
+  }, [cameraActive, isProcessingScan, students, todaysCheckIns, activeMeal, muted]);
   }, [cameraActive, isProcessingScan, students, todaysCheckIns, activeMeal, liveAiPreviewMode, muted]);
 
   // --------------------------------------------------------------------------
@@ -1993,26 +2005,6 @@ export default function App() {
     showToast('Encrypted Admin PIN updated!', 'success');
   };
 
-  const handleSaveGeminiKey = async (e) => {
-    e.preventDefault();
-    if (!adminUnlocked) return;
-    const trimmed = geminiKeyInput.replace(/\s+/g, '');
-    if (trimmed.length < 15) {
-      showToast('Please paste your full Google AI Studio Gemini API Key', 'error');
-      return;
-    }
-    setStoredGeminiKey(trimmed);
-    setGeminiKeyInput('');
-    if (db) {
-      setDoc(
-        doc(db, 'artifacts', appId, 'public', 'data', 'settings', 'mealWindows'),
-        { geminiApiKey: trimmed },
-        { merge: true }
-      ).catch(() => {});
-    }
-    showToast('Gemini Vision API Key saved & active!', 'success');
-  };
-
   // Generate high-res printable PNG sheet & show iOS-compatible modal + download
   const handleDownloadCardsSheet = async (autoTriggerPrint = false) => {
     if (students.length === 0) return;
@@ -2348,17 +2340,10 @@ export default function App() {
               </div>
             </div>
             <div className="bg-slate-900 border border-slate-800 rounded-2xl p-3 text-center flex flex-col justify-center">
-              <div className="text-[11px] text-slate-400">AI Inspector</div>
-              <button
-                onClick={() => setLiveAiPreviewMode(!liveAiPreviewMode)}
-                className={`mt-1 text-[11px] font-bold px-2 py-0.5 rounded-full truncate ${
-                  liveAiPreviewMode
-                    ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
-                    : 'bg-slate-800 text-slate-400'
-                }`}
-              >
-                {liveAiPreviewMode ? 'ON • Active' : 'QR Only'}
-              </button>
+              <div className="text-[11px] text-slate-400">Gate Mode</div>
+              <div className="mt-1 text-[11px] font-bold px-2 py-0.5 rounded-full truncate bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                QR ID Lock
+              </div>
             </div>
           </div>
 
@@ -2366,7 +2351,7 @@ export default function App() {
             <div className="p-4 border-b border-slate-800 flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <Camera className="w-5 h-5 text-emerald-400" />
-                <span className="font-bold text-sm sm:text-base">Live QR & Grooming Camera</span>
+                <span className="font-bold text-sm sm:text-base">Live QR Code Scanner</span>
               </div>
               <div className="flex items-center gap-2">
                 <button
@@ -2415,7 +2400,7 @@ export default function App() {
                 <>
                   <div className="absolute inset-0 pointer-events-none flex flex-col items-center justify-between py-6 px-4">
                     <div className="bg-slate-950/75 backdrop-blur-md px-3.5 py-1 rounded-full text-[11px] font-semibold text-slate-200 border border-white/15">
-                      Align Face + Upper Body &amp; QR Card Inside Frame
+                      Align Student QR Card Inside Frame
                     </div>
                     <div className="w-64 h-72 sm:w-72 sm:h-80 border-2 border-emerald-400/80 rounded-3xl relative shadow-[0_0_0_9999px_rgba(2,6,23,0.42)]">
                       <div className="absolute -top-1 -left-1 w-6 h-6 border-t-4 border-l-4 border-emerald-400 rounded-tl-xl" />
@@ -2424,7 +2409,7 @@ export default function App() {
                       <div className="absolute -bottom-1 -right-1 w-6 h-6 border-b-4 border-r-4 border-emerald-400 rounded-br-xl" />
                     </div>
                     <div className="bg-slate-950/85 backdrop-blur-md px-4 py-1.5 rounded-full text-xs font-medium text-emerald-300 border border-emerald-500/30">
-                      {isProcessingScan ? 'Analyzing QR, Face & Dress Code...' : 'Ready — Scan QR Card or Tap Test Below'}
+                      {isProcessingScan ? 'Verifying QR ID...' : 'Ready — Scan QR Card or Tap Test Below'}
                     </div>
                   </div>
                 </>
@@ -2435,7 +2420,7 @@ export default function App() {
                   </div>
                   <h3 className="font-bold text-lg text-white mb-1">Camera Gate Standby</h3>
                   <p className="text-xs sm:text-sm text-slate-400 mb-5">
-                    Tap below to open your iPhone camera. It automatically scans student QR cards while verifying face, hair &amp; dress rules.
+                    Tap below to open your camera. It automatically scans student QR cards and blocks duplicate meals.
                   </p>
                   {cameraError && (
                     <div className="mb-4 p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300">
@@ -2454,10 +2439,10 @@ export default function App() {
             </div>
 
             <div className="bg-slate-950/80 px-4 py-3 border-t border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
-              <span className="font-semibold text-slate-300">Enforced Rules:</span>
-              <span className="px-2 py-0.5 rounded bg-slate-900 border border-slate-800">No Religious Attire</span>
-              <span className="px-2 py-0.5 rounded bg-slate-900 border border-slate-800">No Short Skirts</span>
-              <span className="px-2 py-0.5 rounded bg-slate-900 border border-slate-800">Men Hair ≤ 3cm</span>
+              <span className="font-semibold text-slate-300">Active Security:</span>
+              <span className="px-2 py-0.5 rounded bg-slate-900 border border-slate-800">QR ID Verification</span>
+              <span className="px-2 py-0.5 rounded bg-slate-900 border border-slate-800">Duplicate-Meal Lock</span>
+              <span className="px-2 py-0.5 rounded bg-slate-900 border border-slate-800">Meal Window Guard</span>
             </div>
           </div>
 
@@ -2467,11 +2452,7 @@ export default function App() {
                 Quick Gate Check / Test Student ID
               </span>
               <span className="text-[11px] text-slate-400">
-                {liveAiPreviewMode
-                  ? cameraActive
-                    ? 'Live Camera + AI Dress Check Active'
-                    : 'Start Camera for AI Dress/Hair Check'
-                  : 'AI Inspector Off (QR Only)'}
+                Instant QR ID Check
               </span>
             </div>
             <form
@@ -3288,32 +3269,6 @@ export default function App() {
                         className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs sm:text-sm"
                       >
                         Save Encrypted PIN
-                      </button>
-                    </form>
-                  </div>
-
-                  {/* Gemini Vision API Key Configuration */}
-                  <div className="pt-6 border-t border-slate-800">
-                    <h4 className="text-base font-bold text-white mb-1 flex items-center gap-2">
-                      <Sparkles className="w-4 h-4 text-emerald-400" />
-                      <span>Gemini Vision API Key (AI Dress &amp; Face Check)</span>
-                    </h4>
-                    <p className="text-xs text-slate-400 mb-3">
-                      Paste your Google AI Studio API Key (e.g., <code>...OvCw</code>) from <strong>aistudio.google.com</strong> so AI dress/hair/face checks work live.
-                    </p>
-                    <form onSubmit={handleSaveGeminiKey} className="flex flex-col sm:flex-row gap-2.5">
-                      <input
-                        type="password"
-                        value={geminiKeyInput}
-                        onChange={(e) => setGeminiKeyInput(e.target.value)}
-                        placeholder={storedGeminiKey ? 'Key Saved •••••••• (Update Key)...' : 'Paste Google AI Studio Gemini API Key'}
-                        className="flex-1 bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-sm text-white focus:outline-none focus:border-emerald-500"
-                      />
-                      <button
-                        type="submit"
-                        className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs sm:text-sm shrink-0"
-                      >
-                        Save API Key
                       </button>
                     </form>
                   </div>
