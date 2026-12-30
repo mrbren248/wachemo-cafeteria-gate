@@ -119,6 +119,19 @@ if (initialFirebaseConfig && initialFirebaseConfig.apiKey) {
   }
 }
 
+const DEFAULT_MEAL_WINDOWS = {
+  breakfast: { label: 'Breakfast', start: '06:30', end: '08:30' },
+  lunch: { label: 'Lunch', start: '11:30', end: '13:30' },
+  dinner: { label: 'Dinner', start: '16:30', end: '19:00' }
+};
+
+const SAMPLE_STUDENTS = [
+  { id: 'WCU150101', docId: 'WCU150101', fullName: 'Abebe Bikila', department: 'Software Engineering', gender: 'Male', year: '2nd', status: 'Active', photoUrl: '' },
+  { id: 'WCU150102', docId: 'WCU150102', fullName: 'Tigist Assefa', department: 'Computer Science', gender: 'Female', year: '3rd', status: 'Active', photoUrl: '' },
+  { id: 'WCU150103', docId: 'WCU150103', fullName: 'Dawit Kebede', department: 'Civil Engineering', gender: 'Male', year: '1st', status: 'Active', photoUrl: '' },
+  { id: 'WCU150104', docId: 'WCU150104', fullName: 'Sara Mohammed', department: 'Medicine', gender: 'Female', year: '4th', status: 'Active', photoUrl: '' }
+];
+
 // ============================================================================
 // Custom Wachemo Lunch Emblem (Dining Shield with Fork, Spoon & Smart Check)
 const WachemoGateLogo = ({ className = 'w-11 h-11' }) => (
