@@ -402,11 +402,13 @@ function createDeterministicQrCanvas(text, size = 160) {
 }
 
 async function generateQrDataUrlSafe(value, pixelSize = 160) {
+  const cleanValue = String(value || '').trim() || 'WCU';
+
   if (!window.QRCode) {
     try {
       await Promise.race([
         loadScript('https://cdn.jsdelivr.net/npm/qrcode@1.5.3/build/qrcode.min.js'),
-        new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 800))
+        new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 5000))
       ]);
     } catch (e) {}
   }
@@ -415,8 +417,8 @@ async function generateQrDataUrlSafe(value, pixelSize = 160) {
     try {
       const url = await new Promise((resolve, reject) => {
         window.QRCode.toDataURL(
-          value,
-          { width: pixelSize, margin: 1, color: { dark: '#0f172a', light: '#ffffff' } },
+          cleanValue,
+          { width: pixelSize, margin: 2, errorCorrectionLevel: 'M', color: { dark: '#0f172a', light: '#ffffff' } },
           (err, dataUrl) => (err || !dataUrl ? reject(err) : resolve(dataUrl))
         );
       });
@@ -424,26 +426,29 @@ async function generateQrDataUrlSafe(value, pixelSize = 160) {
     } catch (e) {}
   }
 
-  return createDeterministicQrCanvas(String(value || 'WCU'), pixelSize).toDataURL('image/png');
+  // Fallback to a REAL, scannable QR image API (never a fake pattern)
+  return `https://api.qrserver.com/v1/create-qr-code/?size=${pixelSize}x${pixelSize}&margin=8&data=${encodeURIComponent(cleanValue)}`;
 }
 
 const QRCodeCanvas = ({ value, size = 80 }) => {
-  const [qrDataUrl, setQrDataUrl] = useState(() =>
-    createDeterministicQrCanvas(String(value || 'WCU'), size * 2).toDataURL('image/png')
+  const cleanValue = String(value || '').trim() || 'WCU';
+  const [qrDataUrl, setQrDataUrl] = useState(
+    () => `https://api.qrserver.com/v1/create-qr-code/?size=${size * 2}x${size * 2}&margin=8&data=${encodeURIComponent(cleanValue)}`
   );
 
   useEffect(() => {
     let mounted = true;
-    generateQrDataUrlSafe(value, size * 2).then((url) => {
+    generateQrDataUrlSafe(cleanValue, size * 2).then((url) => {
       if (mounted && url) setQrDataUrl(url);
     });
     return () => { mounted = false; };
-  }, [value, size]);
+  }, [cleanValue, size]);
 
   return (
     <img
       src={qrDataUrl}
-      alt={`QR ${value}`}
+      crossOrigin="anonymous"
+      alt={`QR ${cleanValue}`}
       style={{ width: size, height: size }}
       className="rounded-lg bg-white p-1 border border-slate-200 object-contain block shrink-0"
     />
@@ -913,12 +918,11 @@ export default function App() {
   const [adminUnlocked, setAdminUnlocked] = useState(false);
   const [adminPassInput, setAdminPassInput] = useState('');
   const [adminAuthError, setAdminAuthError] = useState('');
-
-  // Cloud Database Diagnostics State
-  const [cloudStatus, setCloudStatus] = useState(() => {
-    if (!initialFirebaseConfig) return { state: 'unconfigured', message: 'Firebase config not found in Vercel Env (Local Mode)' };
-    if (firebaseInitError) return { state: 'error', message: `Init error: ${firebaseInitError}` };
-    return { state: 'connecting', message: `Connecting to ${initialFirebaseConfig.projectId}...` };
+  const [cloudStatus, setCloudStatus] = useState({
+    state: firebaseApp ? 'connecting' : 'local',
+    message: firebaseApp
+      ? 'Connecting to Firebase Cloud...'
+      : firebaseInitError || 'Local cache mode — Paste Firebase Config in Settings to sync across devices.'
   });
   const [firebaseConfigInput, setFirebaseConfigInput] = useState('');
 
@@ -950,8 +954,11 @@ export default function App() {
   const [mealWindows, setMealWindows] = useState(DEFAULT_MEAL_WINDOWS);
   const [overrideActiveWindow, setOverrideActiveWindow] = useState('auto');
   const [storedPinHash, setStoredPinHash] = useState('');
+  const [storedStaffPinHash, setStoredStaffPinHash] = useState('');
   const [newPinInput, setNewPinInput] = useState('');
   const [confirmPinInput, setConfirmPinInput] = useState('');
+  const [newStaffPinInput, setNewStaffPinInput] = useState('');
+  const [confirmStaffPinInput, setConfirmStaffPinInput] = useState('');
   const [dbReady, setDbReady] = useState(false);
 
   // Sync students & checkIns to localStorage cache as offline backup
@@ -1157,6 +1164,9 @@ export default function App() {
             const hashed = await hashAdminPin(data.adminPin);
             setStoredPinHash(hashed);
             await setDoc(configDocRef, { adminPinHash: hashed, adminPin: null }, { merge: true });
+          }
+          if (data.staffPinHash) {
+            setStoredStaffPinHash(String(data.staffPinHash));
           }
         }
       },
@@ -1654,6 +1664,38 @@ export default function App() {
     e.target.value = '';
   };
 
+  // One-time self-service portrait upload for students grabbing their QR pass
+  const handleMyQrPhotoUpload = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file || !myQrStudent) return;
+    setMyQrPhotoUploading(true);
+    setMyQrError('');
+    try {
+      const compressedDataUrl = await compressImageFileToDataUrl(file);
+      const updatedStudent = {
+        ...myQrStudent,
+        photoUrl: compressedDataUrl,
+        hasUploadedPhoto: true
+      };
+      setMyQrStudent(updatedStudent);
+      setStudents((prev) =>
+        prev.map((s) => (s.id === myQrStudent.id ? updatedStudent : s))
+      );
+      if (db) {
+        await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'students', myQrStudent.id), {
+          photoUrl: compressedDataUrl,
+          hasUploadedPhoto: true
+        });
+      }
+      showToast('Portrait photo saved! You can now download your QR pass.', 'success');
+    } catch (err) {
+      setMyQrError('Could not upload photo. Please try a smaller clear portrait.');
+    } finally {
+      setMyQrPhotoUploading(false);
+    }
+    e.target.value = '';
+  // One-time self-service portrait upload removed (reverted to pre-My-QR version)
+
   const handleAddSingleStudent = async (e) => {
     e.preventDefault();
     if (!adminUnlocked) {
@@ -1796,12 +1838,12 @@ export default function App() {
       setFailedPinAttempts(nextAttempts);
       setAdminPassInput('');
       if (nextAttempts >= 5) {
-        const lockTime = Date.now() + 60 * 1000;
+        const lockTime = Date.now() + 30000;
         setLockoutUntil(lockTime);
-        setLockoutSecondsLeft(60);
-        setAdminAuthError('5 failed attempts. Admin login locked for 60 seconds.');
+        setLockoutSecondsLeft(30);
+        setAdminAuthError('Too many failed attempts. Locked for 30 seconds.');
       } else {
-        setAdminAuthError(`Incorrect Administrator PIN (${5 - nextAttempts} attempts left before lockout).`);
+        setAdminAuthError(`Incorrect Admin PIN. Attempt ${nextAttempts}/5.`);
       }
     }
   };
@@ -1935,6 +1977,127 @@ export default function App() {
       showToast('Could not export sheet.', 'error');
     } finally {
       setIsExportingCards(false);
+    }
+  };
+
+  // Generate a single high-resolution digital QR ID card PNG for a student's phone or printing
+  const handleExportSingleCard = async (student, autoTriggerPrint = false) => {
+    if (!student) return;
+    try {
+      const w = 640;
+      const h = 380;
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+
+      // Card background
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(16, 16, w - 32, h - 32);
+
+      // Emerald header band
+      ctx.fillStyle = '#059669';
+      ctx.fillRect(16, 16, w - 32, 74);
+
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'bold 22px sans-serif';
+      ctx.fillText('WACHEMO UNIVERSITY LUNCH', 40, 56);
+      ctx.fillStyle = '#d1fae5';
+      ctx.font = 'bold 13px sans-serif';
+      ctx.fillText('DIGITAL STUDENT MEAL QR ID PASS', 40, 76);
+
+      // Student portrait or initials
+      const portraitUrl = student.photoUrl || getAvatarFallback(student.fullName);
+      const portraitImg = new Image();
+      portraitImg.crossOrigin = 'anonymous';
+      await new Promise((res) => {
+        portraitImg.onload = res;
+        portraitImg.onerror = res;
+        portraitImg.src = portraitUrl;
+      });
+      if (portraitImg.complete && portraitImg.naturalWidth > 0) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.roundRect(40, 118, 120, 140, 14);
+        ctx.clip();
+        ctx.drawImage(portraitImg, 40, 118, 120, 140);
+        ctx.restore();
+      } else {
+        ctx.fillStyle = '#059669';
+        ctx.fillRect(40, 118, 120, 140);
+        ctx.fillStyle = '#ffffff';
+        ctx.font = 'bold 42px sans-serif';
+        const initials = (student.fullName || 'ST')
+          .split(' ')
+          .map((n) => n[0])
+          .join('')
+          .slice(0, 2)
+          .toUpperCase();
+        ctx.fillText(initials, 72, 202);
+      }
+
+      // Student details
+      ctx.fillStyle = '#0f172a';
+      ctx.font = 'bold 26px sans-serif';
+      ctx.fillText((student.fullName || '').slice(0, 22), 182, 152);
+
+      ctx.fillStyle = '#059669';
+      ctx.font = 'bold 22px monospace';
+      ctx.fillText(`ID: ${student.id}`, 182, 190);
+
+      ctx.fillStyle = '#475569';
+      ctx.font = '16px sans-serif';
+      ctx.fillText(`${student.department || 'General'} • ${student.year || ''}`.slice(0, 28), 182, 222);
+
+      ctx.fillStyle = '#64748b';
+      ctx.font = '13px sans-serif';
+      ctx.fillText('Show this QR code on your phone at the', 40, 300);
+      ctx.fillText('cafeteria entrance scanner for check-in.', 40, 320);
+
+      // High-res QR Code
+      const qrUrl = await generateQrDataUrlSafe(student.id, 220);
+      if (qrUrl) {
+        const qrImg = new Image();
+        await new Promise((res) => {
+          qrImg.onload = res;
+          qrImg.onerror = res;
+          qrImg.src = qrUrl;
+        });
+        ctx.fillStyle = '#f8fafc';
+        ctx.fillRect(w - 224, 114, 184, 184);
+        ctx.strokeStyle = '#cbd5e1';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(w - 224, 114, 184, 184);
+        ctx.drawImage(qrImg, w - 214, 124, 164, 164);
+      }
+
+      const dataUrl = canvas.toDataURL('image/png');
+      setExportedSheetPreviewUrl(dataUrl);
+
+      if (autoTriggerPrint) {
+        setTimeout(() => {
+          window.print();
+        }, 350);
+      } else {
+        canvas.toBlob((blob) => {
+          if (!blob) return;
+          const blobUrl = URL.createObjectURL(blob);
+          const link = document.createElement('a');
+          link.download = `${student.id}_Wachemo_Lunch_QR.png`;
+          link.href = blobUrl;
+          document.body.appendChild(link);
+          link.click();
+          document.body.removeChild(link);
+          setTimeout(() => URL.revokeObjectURL(blobUrl), 5000);
+        }, 'image/png');
+      }
+
+      showToast(`Digital QR card ready for ${student.fullName}!`, 'success');
+    } catch (err) {
+      console.error('Single card export error:', err);
+      showToast('Could not generate single QR card.', 'error');
     }
   };
 
@@ -2134,7 +2297,7 @@ export default function App() {
       </header>
 
       {/* ==================================================================== */}
-      {/* VIEW 1: PUBLIC MOBILE SCANNER GATE                                   */}
+      {/* VIEW 1: MOBILE SCANNER GATE                                          */}
       {/* ==================================================================== */}
       {activeRoute === 'scanner' && (
         <main className="max-w-3xl mx-auto px-4 py-6 space-y-6">
@@ -2785,30 +2948,49 @@ export default function App() {
                     {students.map((st) => (
                       <div
                         key={st.id}
-                        className="bg-white text-slate-900 rounded-2xl p-3.5 border-2 border-slate-300 shadow-md flex items-center justify-between gap-2.5 overflow-hidden"
+                        className="bg-white text-slate-900 rounded-2xl p-3.5 border-2 border-slate-300 shadow-md flex flex-col gap-3 overflow-hidden"
                       >
-                        <img
-                          src={st.photoUrl || getAvatarFallback(st.fullName)}
-                          alt={st.fullName}
-                          onError={(e) => { e.currentTarget.src = getAvatarFallback(st.fullName); }}
-                          className="w-14 h-16 rounded-xl object-cover border border-slate-300 shrink-0"
-                        />
-                        <div className="min-w-0 flex-1">
-                          <div className="text-[9px] font-black uppercase tracking-wider text-emerald-700 leading-tight">
-                            Wachemo Univ. Cafeteria
+                        <div className="flex items-center justify-between gap-2.5">
+                          <img
+                            src={st.photoUrl || getAvatarFallback(st.fullName)}
+                            alt={st.fullName}
+                            onError={(e) => { e.currentTarget.src = getAvatarFallback(st.fullName); }}
+                            className="w-14 h-16 rounded-xl object-cover border border-slate-300 shrink-0"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="text-[9px] font-black uppercase tracking-wider text-emerald-700 leading-tight">
+                              Wachemo Univ. Lunch
+                            </div>
+                            <div className="text-sm font-black text-slate-900 truncate mt-0.5">
+                              {st.fullName}
+                            </div>
+                            <div className="text-xs font-mono font-bold text-slate-700 mt-0.5">
+                              ID: {st.id}
+                            </div>
+                            <div className="text-[11px] text-slate-600 truncate">
+                              {st.department} • {st.year}
+                            </div>
                           </div>
-                          <div className="text-sm font-black text-slate-900 truncate mt-0.5">
-                            {st.fullName}
-                          </div>
-                          <div className="text-xs font-mono font-bold text-slate-700 mt-0.5">
-                            ID: {st.id}
-                          </div>
-                          <div className="text-[11px] text-slate-600 truncate">
-                            {st.department} • {st.year}
+                          <div className="shrink-0">
+                            <QRCodeCanvas value={st.id} size={80} />
                           </div>
                         </div>
-                        <div className="shrink-0">
-                          <QRCodeCanvas value={st.id} size={80} />
+
+                        <div className="flex items-center gap-2 pt-2 border-t border-slate-200 no-print">
+                          <button
+                            onClick={() => handleExportSingleCard(st, false)}
+                            className="flex-1 py-1.5 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold flex items-center justify-center gap-1"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            <span>Save Image</span>
+                          </button>
+                          <button
+                            onClick={() => handleExportSingleCard(st, true)}
+                            className="py-1.5 px-3 rounded-lg bg-slate-800 hover:bg-slate-700 text-white text-[11px] font-bold flex items-center justify-center gap-1"
+                          >
+                            <Printer className="w-3.5 h-3.5" />
+                            <span>Print</span>
+                          </button>
                         </div>
                       </div>
                     ))}
@@ -3019,6 +3201,43 @@ export default function App() {
                         className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs sm:text-sm"
                       >
                         Save Encrypted PIN
+                      </button>
+                    </form>
+                  </div>
+
+                  {/* Change Gate Staff PIN (Scanner-Only Access) */}
+                  <div className="pt-6 border-t border-slate-800">
+                    <h4 className="text-base font-bold text-white mb-1 flex items-center gap-2">
+                      <QrCode className="w-4 h-4 text-emerald-400" />
+                      <span>Change Gate Staff PIN (Scanner Only)</span>
+                    </h4>
+                    <p className="text-xs text-slate-400 mb-3">
+                      Share this separate PIN with cafeteria gate staff. It unlocks the <strong>Scanner</strong> only and keeps the <strong>Admin</strong> tab completely locked.
+                    </p>
+                    <form onSubmit={handleUpdateStaffPin} className="space-y-2.5">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <input
+                          type="password"
+                          autoComplete="new-password"
+                          value={newStaffPinInput}
+                          onChange={(e) => setNewStaffPinInput(e.target.value)}
+                          placeholder="New Staff PIN (default: WCU#Gate2026!)..."
+                          className="bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-sm text-white focus:outline-none focus:border-emerald-500"
+                        />
+                        <input
+                          type="password"
+                          autoComplete="new-password"
+                          value={confirmStaffPinInput}
+                          onChange={(e) => setConfirmStaffPinInput(e.target.value)}
+                          placeholder="Confirm new Staff PIN..."
+                          className="bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-sm text-white focus:outline-none focus:border-emerald-500"
+                        />
+                      </div>
+                      <button
+                        type="submit"
+                        className="px-5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-white font-bold text-xs sm:text-sm"
+                      >
+                        Save Gate Staff PIN
                       </button>
                     </form>
                   </div>
