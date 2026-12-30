@@ -601,6 +601,14 @@ function StudentMealHistoryPanel({
             >
               Monthly (30 Days)
             </button>
+            <button
+              onClick={() => onChangePeriodDays(365)}
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition ${
+                periodDays === 365 ? 'bg-emerald-600 text-white shadow' : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              Yearly (365 Days)
+            </button>
           </div>
         </div>
 
@@ -726,7 +734,15 @@ function StudentMealHistoryPanel({
             <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
               <h4 className="text-sm font-bold text-white flex items-center gap-2">
                 <BarChart3 className="w-4 h-4 text-emerald-400" />
-                <span>Day-by-Day Calendar ({periodDays === 7 ? 'Last 7 Days' : 'Last 30 Days'})</span>
+                <span>
+                  Day-by-Day Calendar (
+                  {periodDays === 7
+                    ? 'Last 7 Days'
+                    : periodDays === 30
+                    ? 'Last 30 Days'
+                    : 'Last 365 Days'}
+                  )
+                </span>
               </h4>
               <div className="flex items-center gap-3 text-[11px]">
                 <span className="flex items-center gap-1 text-emerald-300">
@@ -1263,12 +1279,26 @@ export default function App() {
 
       if (duplicateRecord && !isManualOverride) {
         playTone('error', muted);
+
+        // Count duplicate attempts for this student in today's active meal window
+        const priorDuplicates = violations.filter(
+          (v) =>
+            sanitizeStudentId(v.studentId) === cleanId &&
+            v.type === 'DUPLICATE_MEAL' &&
+            v.dateKey === todayKey &&
+            v.mealWindow === activeMeal.key
+        ).length;
+        const attemptCount = priorDuplicates + 1;
+        const shouldAutoSuspend = attemptCount >= 3;
+
         const violationObj = {
           id: `VIO-${Date.now()}`,
           docId: `VIO-${Date.now()}`,
           studentId: student.id,
           studentName: student.fullName,
-          reason: `Duplicate ${activeMeal.label} attempt (already served at ${new Date(duplicateRecord.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})`,
+          reason: shouldAutoSuspend
+            ? `Auto-suspended after ${attemptCount} duplicate ${activeMeal.label} attempts`
+            : `Duplicate ${activeMeal.label} attempt #${attemptCount}/3 (already served at ${new Date(duplicateRecord.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})`,
           type: 'DUPLICATE_MEAL',
           mealWindow: activeMeal.key,
           dateKey: todayKey,
@@ -1278,13 +1308,32 @@ export default function App() {
         if (db) {
           setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'violations', violationObj.id), violationObj).catch(() => {});
         }
-        setGateFeedback({
-          status: 'rejected',
-          title: 'DUPLICATE MEAL BLOCKED',
-          subtitle: `${student.fullName} already checked in for ${activeMeal.label} today.`,
-          student,
-          details: `Previous entry: ${new Date(duplicateRecord.timestamp).toLocaleTimeString()}`
-        });
+
+        if (shouldAutoSuspend) {
+          setStudents((prev) =>
+            prev.map((s) => (s.id === student.id ? { ...s, status: 'Suspended' } : s))
+          );
+          if (db) {
+            updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'students', student.id), {
+              status: 'Suspended'
+            }).catch(() => {});
+          }
+          setGateFeedback({
+            status: 'rejected',
+            title: 'ACCOUNT AUTO-SUSPENDED',
+            subtitle: `${student.fullName} reached 3 duplicate ${activeMeal.label} attempts and has been suspended.`,
+            student,
+            details: 'Contact Cafeteria Administration to reactivate.'
+          });
+        } else {
+          setGateFeedback({
+            status: 'rejected',
+            title: 'DUPLICATE MEAL BLOCKED',
+            subtitle: `${student.fullName} already checked in for ${activeMeal.label} today. (Attempt ${attemptCount}/3 — auto-suspends on 3rd)`,
+            student,
+            details: `Previous entry: ${new Date(duplicateRecord.timestamp).toLocaleTimeString()}`
+          });
+        }
         setIsProcessingScan(false);
         return;
       }
