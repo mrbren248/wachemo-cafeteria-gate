@@ -46,220 +46,6 @@ import {
 } from 'lucide-react';
 
 // ============================================================================
-// FIREBASE & APP INITIALIZATION
-// ============================================================================
-const appId = typeof __app_id !== 'undefined' ? __app_id : 'wachemo-cafeteria-gate';
-
-const parseFirebaseConfigRaw = (raw) => {
-  try {
-    const cleaned = String(raw || '').trim();
-    if (!cleaned) return null;
-    return JSON.parse(cleaned);
-  } catch (e) {
-    return null;
-  }
-};
-
-let initialFirebaseConfig = null;
-let firebaseApp = null;
-let auth = null;
-let db = null;
-let firebaseInitError = '';
-
-try {
-  if (typeof __firebase_config !== 'undefined' && __firebase_config) {
-    initialFirebaseConfig = JSON.parse(__firebase_config);
-  } else if (import.meta.env?.VITE_FIREBASE_API_KEY) {
-    initialFirebaseConfig = {
-      apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
-      authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
-      projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID,
-      storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET,
-      messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID,
-      appId: import.meta.env.VITE_FIREBASE_APP_ID
-    };
-  } else {
-    const savedCfg = typeof localStorage !== 'undefined'
-      ? (localStorage.getItem('wcu_firebase_config_override') || localStorage.getItem('wcu_firebase_config'))
-      : null;
-    if (savedCfg) initialFirebaseConfig = JSON.parse(savedCfg);
-  }
-  if (initialFirebaseConfig && initialFirebaseConfig.apiKey) {
-    firebaseApp = getApps().length > 0 ? getApps()[0] : initializeApp(initialFirebaseConfig);
-    auth = getAuth(firebaseApp);
-    db = getFirestore(firebaseApp);
-  }
-} catch (err) {
-  firebaseInitError = err.message || 'Invalid Firebase configuration';
-}
-
-const DEFAULT_MEAL_WINDOWS = {
-  breakfast: { label: 'Breakfast', start: '06:30', end: '09:00' },
-  lunch: { label: 'Lunch', start: '11:30', end: '14:00' },
-  dinner: { label: 'Dinner', start: '17:30', end: '20:00' }
-};
-
-const SAMPLE_STUDENTS = [
-  { id: 'WCU150101', docId: 'WCU150101', fullName: 'Abebe Bekele', department: 'Computer Science', gender: 'Male', year: '3rd', photoUrl: '', status: 'Active' },
-  { id: 'WCU150102', docId: 'WCU150102', fullName: 'Tigist Haile', department: 'Software Engineering', gender: 'Female', year: '2nd', photoUrl: '', status: 'Active' },
-  { id: 'WCU150103', docId: 'WCU150103', fullName: 'Dawit Tadesse', department: 'Electrical Eng.', gender: 'Male', year: '4th', photoUrl: '', status: 'Active' }
-];
-
-const WachemoGateLogo = ({ className = 'w-10 h-10' }) => (
-  <svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" className={className}>
-    <defs>
-      <linearGradient id="wcuShieldGrad" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
-        <stop offset="0%" stopColor="#10b981" />
-        <stop offset="100%" stopColor="#047857" />
-      </linearGradient>
-    </defs>
-    <path
-      d="M32 4L10 13V30C10 44.5 19.6 56.5 32 60C44.4 56.5 54 44.5 54 30V13L32 4Z"
-      fill="url(#wcuShieldGrad)"
-      stroke="#fbbf24"
-      strokeWidth="2.5"
-    />
-    <circle cx="32" cy="31" r="14" fill="#0f172a" fillOpacity="0.22" stroke="#ffffff" strokeWidth="2" />
-    <path d="M26 22V31M24 22V27C24 28.5 25 29.5 26 29.5C27 29.5 28 28.5 28 27V22M26 31V40" stroke="#ffffff" strokeWidth="2.2" strokeLinecap="round" />
-    <path d="M38 22C36 22 35 24.5 35 27.5C35 29.8 36.2 31.2 38 31.2V40M38 22C40 22 41 24.5 41 27.5C41 29.8 39.8 31.2 38 31.2" stroke="#fbbf24" strokeWidth="2.2" strokeLinecap="round" />
-  </svg>
-);
-
-const sanitizeStudentId = (raw) => String(raw || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
-const sanitizeText = (raw, maxLen = 100) => String(raw || '').trim().replace(/[<>]/g, '').slice(0, maxLen);
-const sanitizePhotoUrl = (raw) => {
-  const s = String(raw || '').trim();
-  if (!s) return '';
-  if (s.startsWith('http://') || s.startsWith('https://') || s.startsWith('data:image/')) return s;
-  return '';
-};
-
-const getAvatarFallback = (name) => {
-  const initials = encodeURIComponent(
-    String(name || 'W')
-      .trim()
-      .split(/\s+/)
-      .slice(0, 2)
-      .map((p) => p[0] || '')
-      .join('')
-      .toUpperCase() || 'W'
-  );
-  return `https://ui-avatars.com/api/?name=${initials}&background=065f46&color=ffffff&bold=true&size=200`;
-};
-
-const getTodayKey = (dateObj = new Date()) => {
-  const y = dateObj.getFullYear();
-  const m = String(dateObj.getMonth() + 1).padStart(2, '0');
-  const d = String(dateObj.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
-};
-
-const getRecentDaysList = (days = 7) => {
-  const result = [];
-  const now = new Date();
-  const todayStr = getTodayKey(now);
-  for (let i = days - 1; i >= 0; i--) {
-    const d = new Date(now);
-    d.setDate(now.getDate() - i);
-    const key = getTodayKey(d);
-    result.push({
-      dateKey: key,
-      dayShort: d.toLocaleDateString('en-US', { weekday: 'short' }),
-      dayFull: d.toLocaleDateString('en-US', { weekday: 'long' }),
-      monthDay: d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
-      isToday: key === todayStr
-    });
-  }
-  return result;
-};
-
-const timeStrToMinutes = (str) => {
-  const [h, m] = String(str || '00:00').split(':').map(Number);
-  return (isNaN(h) ? 0 : h) * 60 + (isNaN(m) ? 0 : m);
-};
-
-const getCurrentMealWindow = (windows) => {
-  const now = new Date();
-  const curMins = now.getHours() * 60 + now.getMinutes();
-  for (const key of ['breakfast', 'lunch', 'dinner']) {
-    const w = windows?.[key];
-    if (!w) continue;
-    const start = timeStrToMinutes(w.start);
-    const end = timeStrToMinutes(w.end);
-    if (curMins >= start && curMins <= end) {
-      return { key, label: w.label || key };
-    }
-  }
-  return null;
-};
-
-const hashAdminPin = async (pin) => {
-  const str = String(pin || '');
-  if (typeof crypto !== 'undefined' && crypto.subtle) {
-    const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(str));
-    return Array.from(new Uint8Array(buf))
-      .map((b) => b.toString(16).padStart(2, '0'))
-      .join('');
-  }
-  let hash = 0;
-  for (let i = 0; i < str.length; i++) {
-    hash = (hash << 5) - hash + str.charCodeAt(i);
-    hash |= 0;
-  }
-  return String(hash);
-};
-
-const loadScript = (src) =>
-  new Promise((resolve, reject) => {
-    if (typeof document === 'undefined') return reject(new Error('No DOM'));
-    const existing = document.querySelector(`script[src="${src}"]`);
-    if (existing) {
-      if (existing.dataset.loaded === 'true') return resolve();
-      existing.addEventListener('load', resolve, { once: true });
-      existing.addEventListener('error', reject, { once: true });
-      return;
-    }
-    const script = document.createElement('script');
-    script.src = src;
-    script.async = true;
-    script.onload = () => {
-      script.dataset.loaded = 'true';
-      resolve();
-    };
-    script.onerror = reject;
-    document.head.appendChild(script);
-  });
-
-const playTone = (type, muted) => {
-  if (muted || typeof window === 'undefined') return;
-  try {
-    const AudioCtx = window.AudioContext || window.webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    if (type === 'success') {
-      osc.frequency.setValueAtTime(660, ctx.currentTime);
-      osc.frequency.setValueAtTime(880, ctx.currentTime + 0.08);
-      gain.gain.setValueAtTime(0.18, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.28);
-      osc.start();
-      osc.stop(ctx.currentTime + 0.3);
-    } else {
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(220, ctx.currentTime);
-      osc.frequency.setValueAtTime(160, ctx.currentTime + 0.12);
-      gain.gain.setValueAtTime(0.18, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.35);
-      osc.start();
-      osc.stop(ctx.currentTime + 0.38);
-    }
-  } catch (e) {}
-};
-
-// ============================================================================
 // REAL, SCANNABLE QR CODE GENERATOR (qrcode.js + api.qrserver.com fallback)
 // ============================================================================
 async function generateQrDataUrlSafe(value, pixelSize = 160) {
@@ -850,6 +636,26 @@ export default function App() {
     setTimeout(() => setToastMsg(null), 4000);
   };
 
+  const captureCurrentVideoFrameBase64 = () => {
+    try {
+      if (!cameraActive || !videoRef.current || !canvasRef.current) return null;
+      const video = videoRef.current;
+      if (video.readyState !== video.HAVE_ENOUGH_DATA) return null;
+      const canvas = canvasRef.current;
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      const rawW = video.videoWidth || 640;
+      const rawH = video.videoHeight || 480;
+      const scale = Math.min(1, 512 / Math.max(rawW, rawH));
+      canvas.width = Math.round(rawW * scale);
+      canvas.height = Math.round(rawH * scale);
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.68);
+      return dataUrl.split(',')[1] || null;
+    } catch (e) {
+      return null;
+    }
+  };
+
   // --------------------------------------------------------------------------
   // 1. FIREBASE AUTHENTICATION (AUTO-CONNECT & AUTO-RETRY ON NETWORK RECOVERY)
   // --------------------------------------------------------------------------
@@ -1037,7 +843,7 @@ export default function App() {
   }, [todaysCheckIns]);
 
   // --------------------------------------------------------------------------
-  // 4. CORE VERIFICATION PIPELINE (QR ID + DUPLICATE LOCK)
+  // 4. CORE VERIFICATION PIPELINE (QR ID + DUPLICATE LOCK + GEMINI VISION)
   // --------------------------------------------------------------------------
   const processStudentEntry = async (scannedRawId, frameBase64 = null, isManualOverride = false) => {
     if (!user || isProcessingScan) return;
@@ -1125,6 +931,7 @@ export default function App() {
       if (duplicateRecord && !isManualOverride) {
         playTone('error', muted);
 
+        // Count duplicate attempts for this student in today's active meal window
         const priorDuplicates = violations.filter(
           (v) =>
             sanitizeStudentId(v.studentId) === cleanId &&
@@ -1182,6 +989,7 @@ export default function App() {
         return;
       }
 
+      // Approve & Log Meal Check-In (Optimistic local + Firestore cloud sync)
       const checkInId = `${todayKey}_${activeMeal.key}_${student.id}_${Date.now()}`;
       const checkInRecord = {
         id: checkInId,
@@ -1484,6 +1292,38 @@ export default function App() {
     e.target.value = '';
   };
 
+  // One-time self-service portrait upload for students grabbing their QR pass
+  const handleMyQrPhotoUpload = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file || !myQrStudent) return;
+    setMyQrPhotoUploading(true);
+    setMyQrError('');
+    try {
+      const compressedDataUrl = await compressImageFileToDataUrl(file);
+      const updatedStudent = {
+        ...myQrStudent,
+        photoUrl: compressedDataUrl,
+        hasUploadedPhoto: true
+      };
+      setMyQrStudent(updatedStudent);
+      setStudents((prev) =>
+        prev.map((s) => (s.id === myQrStudent.id ? updatedStudent : s))
+      );
+      if (db) {
+        await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'students', myQrStudent.id), {
+          photoUrl: compressedDataUrl,
+          hasUploadedPhoto: true
+        });
+      }
+      showToast('Portrait photo saved! You can now download your QR pass.', 'success');
+    } catch (err) {
+      setMyQrError('Could not upload photo. Please try a smaller clear portrait.');
+    } finally {
+      setMyQrPhotoUploading(false);
+    }
+    e.target.value = '';
+  // One-time self-service portrait upload removed (reverted to pre-My-QR version)
+
   const handleAddSingleStudent = async (e) => {
     e.preventDefault();
     if (!adminUnlocked) {
@@ -1508,6 +1348,7 @@ export default function App() {
       createdAt: Date.now()
     };
 
+    // Update UI & local cache immediately
     setStudents((prev) =>
       [record, ...prev.filter((s) => s.id !== cleanId)].sort((a, b) =>
         (a.fullName || '').localeCompare(b.fullName || '')
@@ -1661,32 +1502,6 @@ export default function App() {
     showToast('Encrypted Admin PIN updated!', 'success');
   };
 
-  const handleUpdateStaffPin = async (e) => {
-    e.preventDefault();
-    if (!adminUnlocked) return;
-    const trimmed = newStaffPinInput.trim();
-    if (trimmed.length < 6) {
-      showToast('New Staff PIN must be at least 6 characters', 'error');
-      return;
-    }
-    if (trimmed !== confirmStaffPinInput.trim()) {
-      showToast('Staff PIN confirmation does not match', 'error');
-      return;
-    }
-    const newHash = await hashAdminPin(trimmed);
-    setStoredStaffPinHash(newHash);
-    setNewStaffPinInput('');
-    setConfirmStaffPinInput('');
-    if (db) {
-      setDoc(
-        doc(db, 'artifacts', appId, 'public', 'data', 'settings', 'mealWindows'),
-        { staffPinHash: newHash },
-        { merge: true }
-      ).catch(() => {});
-    }
-    showToast('Encrypted Gate Staff PIN updated!', 'success');
-  };
-
   // Generate high-res printable PNG sheet & show iOS-compatible modal + download
   const handleDownloadCardsSheet = async (autoTriggerPrint = false) => {
     if (students.length === 0) return;
@@ -1754,7 +1569,6 @@ export default function App() {
         const qrUrl = await generateQrDataUrlSafe(st.id, 160);
         if (qrUrl) {
           const qrImg = new Image();
-          qrImg.crossOrigin = 'anonymous';
           await new Promise((res) => {
             qrImg.onload = res;
             qrImg.onerror = res;
@@ -1805,11 +1619,13 @@ export default function App() {
       canvas.height = h;
       const ctx = canvas.getContext('2d');
 
+      // Card background
       ctx.fillStyle = '#0f172a';
       ctx.fillRect(0, 0, w, h);
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(16, 16, w - 32, h - 32);
 
+      // Emerald header band
       ctx.fillStyle = '#059669';
       ctx.fillRect(16, 16, w - 32, 74);
 
@@ -1820,6 +1636,7 @@ export default function App() {
       ctx.font = 'bold 13px sans-serif';
       ctx.fillText('DIGITAL STUDENT MEAL QR ID PASS', 40, 76);
 
+      // Student portrait or initials
       const portraitUrl = student.photoUrl || getAvatarFallback(student.fullName);
       const portraitImg = new Image();
       portraitImg.crossOrigin = 'anonymous';
@@ -1849,6 +1666,7 @@ export default function App() {
         ctx.fillText(initials, 72, 202);
       }
 
+      // Student details
       ctx.fillStyle = '#0f172a';
       ctx.font = 'bold 26px sans-serif';
       ctx.fillText((student.fullName || '').slice(0, 22), 182, 152);
@@ -1866,10 +1684,10 @@ export default function App() {
       ctx.fillText('Show this QR code on your phone at the', 40, 300);
       ctx.fillText('cafeteria entrance scanner for check-in.', 40, 320);
 
+      // High-res QR Code
       const qrUrl = await generateQrDataUrlSafe(student.id, 220);
       if (qrUrl) {
         const qrImg = new Image();
-        qrImg.crossOrigin = 'anonymous';
         await new Promise((res) => {
           qrImg.onload = res;
           qrImg.onerror = res;
@@ -2599,7 +2417,7 @@ export default function App() {
                           type="submit"
                           className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm"
                         >
-                          Add Student &amp; Generate QR
+                          Add Student & Generate QR
                         </button>
                       </form>
                     </div>
@@ -2728,7 +2546,7 @@ export default function App() {
                     <div>
                       <h3 className="text-lg font-bold text-white">Printable Student QR ID Cards</h3>
                       <p className="text-xs text-slate-400">
-                        Download the high-res sheet to save to Photos/Files or print &amp; laminate for students.
+                        Download the high-res sheet to save to Photos/Files or print & laminate for students.
                       </p>
                     </div>
                     <div className="flex flex-wrap gap-2">
@@ -2813,7 +2631,7 @@ export default function App() {
                 <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6">
                   <div className="flex items-center justify-between mb-4">
                     <div>
-                      <h3 className="text-lg font-bold text-white">Gate Violation &amp; Duplicate Logs</h3>
+                      <h3 className="text-lg font-bold text-white">Gate Violation & Duplicate Logs</h3>
                       <p className="text-xs text-slate-400">
                         Automatically recorded dress code, hair length, and duplicate meal attempts.
                       </p>
@@ -2878,7 +2696,7 @@ export default function App() {
               {adminTab === 'settings' && (
                 <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 max-w-2xl space-y-8">
                   <div>
-                    <h3 className="text-lg font-bold text-white mb-1">Meal Time Windows &amp; Duplicate Lock</h3>
+                    <h3 className="text-lg font-bold text-white mb-1">Meal Time Windows & Duplicate Lock</h3>
                     <p className="text-xs text-slate-400 mb-6">
                       Configure operating hours for Breakfast, Lunch, and Dinner. Students can only check in once per active window.
                     </p>
