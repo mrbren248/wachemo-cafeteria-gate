@@ -46,8 +46,7 @@ import {
 } from 'lucide-react';
 
 // [FIX 1] Restored Firebase init (with import.meta.env.VITE_FIREBASE_*),
-// DEFAULT_MEAL_WINDOWS, SAMPLE_STUDENTS, WachemoGateLogo, and helper functions
-// (sanitizeStudentId, getAvatarFallback, getTodayKey, hashAdminPin, loadScript, playTone).
+// DEFAULT_MEAL_WINDOWS, SAMPLE_STUDENTS, WachemoGateLogo, and helper functions.
 const appId = typeof __app_id !== 'undefined' ? __app_id : 'wachemo-cafeteria-gate';
 
 const parseFirebaseConfigRaw = (raw) => {
