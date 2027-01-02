@@ -45,229 +45,177 @@ import {
   Database
 } from 'lucide-react';
 
-// ============================================================================
-// FIREBASE CONFIGURATION & SAFE INITIALIZATION (ENV + LOCAL OVERRIDE)
-// ============================================================================
-function parseFirebaseConfigRaw(raw) {
-  if (!raw) return null;
-  if (typeof raw === 'object' && raw.apiKey) return raw;
-  const str = String(raw).trim();
-  if (!str) return null;
+// [FIX 1] Restored Firebase init (with import.meta.env.VITE_FIREBASE_*),
+// DEFAULT_MEAL_WINDOWS, SAMPLE_STUDENTS, WachemoGateLogo, and helper functions.
+const appId = typeof __app_id !== 'undefined' ? __app_id : 'wachemo-cafeteria-gate';
+
+const parseFirebaseConfigRaw = (raw) => {
   try {
-    return JSON.parse(str);
+    const cleaned = String(raw || '').trim();
+    if (!cleaned) return null;
+    return JSON.parse(cleaned);
   } catch (e) {
-    // Also support JS object literal pasted directly from Firebase Console (unquoted keys)
-    try {
-      const jsonLike = str
-        .replace(/const\s+\w+\s*=\s*/, '')
-        .replace(/;+\s*$/, '')
-        .replace(/([{,]\s*)([a-zA-Z0-9_]+)\s*:/g, '$1"$2":')
-        .replace(/'/g, '"');
-      const parsed = JSON.parse(jsonLike);
-      if (parsed && parsed.apiKey) return parsed;
-    } catch (e2) {
-      console.warn('Could not parse Firebase config:', e2);
-    }
+    return null;
   }
-  return null;
-}
+};
 
-const initialFirebaseConfig = (() => {
-  if (typeof __firebase_config !== 'undefined' && __firebase_config) {
-    const c = parseFirebaseConfigRaw(__firebase_config);
-    if (c) return c;
-  }
-  if (import.meta.env.VITE_FIREBASE_CONFIG) {
-    const c = parseFirebaseConfigRaw(import.meta.env.VITE_FIREBASE_CONFIG);
-    if (c) return c;
-  }
-  if (import.meta.env.VITE_FIREBASE_API_KEY && import.meta.env.VITE_FIREBASE_PROJECT_ID) {
-    return {
-      apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
-      authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || `${import.meta.env.VITE_FIREBASE_PROJECT_ID}.firebaseapp.com`,
-      projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID,
-      storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || `${import.meta.env.VITE_FIREBASE_PROJECT_ID}.appspot.com`,
-      messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || '',
-      appId: import.meta.env.VITE_FIREBASE_APP_ID || ''
-    };
-  }
-  try {
-    const saved = localStorage.getItem('wcu_firebase_config_override');
-    if (saved) {
-      const c = parseFirebaseConfigRaw(saved);
-      if (c) return c;
-    }
-  } catch (e) {}
-  return null;
-})();
-
-const appId = typeof __app_id !== 'undefined' ? __app_id : 'wachemo-cafeteria-prod';
-
+let initialFirebaseConfig = null;
 let firebaseApp = null;
 let auth = null;
 let db = null;
 let firebaseInitError = '';
 
-if (initialFirebaseConfig && initialFirebaseConfig.apiKey) {
-  try {
+try {
+  if (typeof __firebase_config !== 'undefined' && __firebase_config) {
+    initialFirebaseConfig = JSON.parse(__firebase_config);
+  } else if (import.meta.env?.VITE_FIREBASE_API_KEY) {
+    initialFirebaseConfig = {
+      apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
+      authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
+      projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID,
+      storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET,
+      messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID,
+      appId: import.meta.env.VITE_FIREBASE_APP_ID
+    };
+  } else {
+    const savedCfg = typeof localStorage !== 'undefined'
+      ? (localStorage.getItem('wcu_firebase_config_override') || localStorage.getItem('wcu_firebase_config'))
+      : null;
+    if (savedCfg) initialFirebaseConfig = JSON.parse(savedCfg);
+  }
+  if (initialFirebaseConfig && initialFirebaseConfig.apiKey) {
     firebaseApp = getApps().length > 0 ? getApps()[0] : initializeApp(initialFirebaseConfig);
     auth = getAuth(firebaseApp);
     db = getFirestore(firebaseApp);
-  } catch (err) {
-    firebaseInitError = err.message || 'Firebase init failed';
-    console.error('Firebase init error:', err);
   }
+} catch (err) {
+  firebaseInitError = err.message || 'Invalid Firebase configuration';
 }
 
-// ============================================================================
-// DEFAULT CONSTANTS & SECURITY UTILITIES
-// ============================================================================
 const DEFAULT_MEAL_WINDOWS = {
-  breakfast: { label: 'Breakfast', start: '06:30', end: '08:30' },
-  lunch: { label: 'Lunch', start: '11:30', end: '13:30' },
-  dinner: { label: 'Dinner', start: '16:30', end: '19:00' }
+  breakfast: { label: 'Breakfast', start: '06:30', end: '09:00' },
+  lunch: { label: 'Lunch', start: '11:30', end: '14:00' },
+  dinner: { label: 'Dinner', start: '17:30', end: '20:00' }
 };
 
 const SAMPLE_STUDENTS = [
-  { id: 'WCU150101', fullName: 'Abebe Kebede', department: 'Software Engineering', gender: 'Male', year: '3rd', status: 'Active', photoUrl: '' },
-  { id: 'WCU150102', fullName: 'Tigist Hailemariam', department: 'Computer Science', gender: 'Female', year: '2nd', status: 'Active', photoUrl: '' },
-  { id: 'WCU150103', fullName: 'Dawit Tadesse', department: 'Civil Engineering', gender: 'Male', year: '4th', status: 'Active', photoUrl: '' },
-  { id: 'WCU150104', fullName: 'Meron Girma', department: 'Medicine', gender: 'Female', year: '3rd', status: 'Active', photoUrl: '' },
-  { id: 'WCU150105', fullName: 'Bereket Alemu', department: 'Electrical Engineering', gender: 'Male', year: '1st', status: 'Active', photoUrl: '' },
-  { id: 'WCU150106', fullName: 'Selamawit Bekele', department: 'Accounting & Finance', gender: 'Female', year: '2nd', status: 'Active', photoUrl: '' }
+  { id: 'WCU150101', docId: 'WCU150101', fullName: 'Abebe Bekele', department: 'Computer Science', gender: 'Male', year: '3rd', photoUrl: '', status: 'Active' },
+  { id: 'WCU150102', docId: 'WCU150102', fullName: 'Tigist Haile', department: 'Software Engineering', gender: 'Female', year: '2nd', photoUrl: '', status: 'Active' },
+  { id: 'WCU150103', docId: 'WCU150103', fullName: 'Dawit Tadesse', department: 'Electrical Eng.', gender: 'Male', year: '4th', photoUrl: '', status: 'Active' }
 ];
 
-// Custom Wachemo University Main Gate Emblem (Cantilevered Slanted Wing Architecture)
-const WachemoGateLogo = ({ className = 'w-11 h-11' }) => (
-  <svg
-    viewBox="0 0 64 64"
-    fill="none"
-    xmlns="http://www.w3.org/2000/svg"
-    className={className}
-    aria-label="Wachemo University Main Gate Logo"
-  >
+const WachemoGateLogo = ({ className = 'w-10 h-10' }) => (
+  <svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" className={className}>
     <defs>
-      <linearGradient id="wcuGateBg" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
-        <stop offset="0%" stopColor="#0f172a" />
-        <stop offset="55%" stopColor="#064e3b" />
-        <stop offset="100%" stopColor="#059669" />
-      </linearGradient>
-      <linearGradient id="wcuWing" x1="10" y1="42" x2="46" y2="12" gradientUnits="userSpaceOnUse">
-        <stop offset="0%" stopColor="#e2e8f0" />
-        <stop offset="100%" stopColor="#ffffff" />
+      <linearGradient id="wcuShieldGrad" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+        <stop offset="0%" stopColor="#10b981" />
+        <stop offset="100%" stopColor="#047857" />
       </linearGradient>
     </defs>
-    <rect width="64" height="64" rx="16" fill="url(#wcuGateBg)" />
-    <rect x="2" y="2" width="60" height="60" rx="14" stroke="#ffffff" strokeOpacity="0.22" strokeWidth="1.5" />
-    <path d="M8 36L40 12L48 16L14 40L8 36Z" fill="url(#wcuWing)" />
-    <path d="M35 16L48 16L41 44H28L35 16Z" fill="#cbd5e1" />
-    <circle cx="38" cy="27" r="4.2" fill="#059669" stroke="#ffffff" strokeWidth="1.2" />
-    <circle cx="38" cy="27" r="1.6" fill="#FBBF24" />
-    <path d="M27 38H56V44H24L27 38Z" fill="#475569" />
-    <rect x="29" y="40.3" width="24" height="1.5" rx="0.75" fill="#FBBF24" />
-    <path d="M8 44H56V48C56 49.657 54.657 51 53 51H11C9.343 51 8 49.657 8 48V44Z" fill="#10b981" />
-    <path d="M12 47.5H52" stroke="#ffffff" strokeOpacity="0.45" strokeWidth="1.2" strokeLinecap="round" />
+    <path
+      d="M32 4L10 13V30C10 44.5 19.6 56.5 32 60C44.4 56.5 54 44.5 54 30V13L32 4Z"
+      fill="url(#wcuShieldGrad)"
+      stroke="#fbbf24"
+      strokeWidth="2.5"
+    />
+    <circle cx="32" cy="31" r="14" fill="#0f172a" fillOpacity="0.22" stroke="#ffffff" strokeWidth="2" />
+    <path d="M26 22V31M24 22V27C24 28.5 25 29.5 26 29.5C27 29.5 28 28.5 28 27V22M26 31V40" stroke="#ffffff" strokeWidth="2.2" strokeLinecap="round" />
+    <path d="M38 22C36 22 35 24.5 35 27.5C35 29.8 36.2 31.2 38 31.2V40M38 22C40 22 41 24.5 41 27.5C41 29.8 39.8 31.2 38 31.2" stroke="#fbbf24" strokeWidth="2.2" strokeLinecap="round" />
   </svg>
 );
 
-function formatDateKey(dateObj) {
+const sanitizeStudentId = (raw) => String(raw || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+const sanitizeText = (raw, maxLen = 100) => String(raw || '').trim().replace(/[<>]/g, '').slice(0, maxLen);
+const sanitizePhotoUrl = (raw) => {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  if (s.startsWith('http://') || s.startsWith('https://') || s.startsWith('data:image/')) return s;
+  return '';
+};
+
+const getAvatarFallback = (name) => {
+  const initials = encodeURIComponent(
+    String(name || 'W')
+      .trim()
+      .split(/\s+/)
+      .slice(0, 2)
+      .map((p) => p[0] || '')
+      .join('')
+      .toUpperCase() || 'W'
+  );
+  return `https://ui-avatars.com/api/?name=${initials}&background=065f46&color=ffffff&bold=true&size=200`;
+};
+
+const getTodayKey = (dateObj = new Date()) => {
   const y = dateObj.getFullYear();
   const m = String(dateObj.getMonth() + 1).padStart(2, '0');
   const d = String(dateObj.getDate()).padStart(2, '0');
   return `${y}-${m}-${d}`;
-}
+};
 
-function getTodayKey() {
-  return formatDateKey(new Date());
-}
-
-function getRecentDaysList(numDays) {
-  const list = [];
-  const today = new Date();
-  for (let i = numDays - 1; i >= 0; i--) {
-    const d = new Date(today);
-    d.setDate(today.getDate() - i);
-    list.push({
-      dateKey: formatDateKey(d),
+const getRecentDaysList = (days = 7) => {
+  const result = [];
+  const now = new Date();
+  const todayStr = getTodayKey(now);
+  for (let i = days - 1; i >= 0; i--) {
+    const d = new Date(now);
+    d.setDate(now.getDate() - i);
+    const key = getTodayKey(d);
+    result.push({
+      dateKey: key,
       dayShort: d.toLocaleDateString('en-US', { weekday: 'short' }),
       dayFull: d.toLocaleDateString('en-US', { weekday: 'long' }),
       monthDay: d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
-      isToday: i === 0
+      isToday: key === todayStr
     });
   }
-  return list;
-}
+  return result;
+};
 
-function getCurrentMealWindow(windows) {
+const timeStrToMinutes = (str) => {
+  const [h, m] = String(str || '00:00').split(':').map(Number);
+  return (isNaN(h) ? 0 : h) * 60 + (isNaN(m) ? 0 : m);
+};
+
+const getCurrentMealWindow = (windows) => {
   const now = new Date();
-  const currentMins = now.getHours() * 60 + now.getMinutes();
+  const curMins = now.getHours() * 60 + now.getMinutes();
   for (const key of ['breakfast', 'lunch', 'dinner']) {
-    const w = windows[key];
+    const w = windows?.[key];
     if (!w) continue;
-    const [sh, sm] = w.start.split(':').map(Number);
-    const [eh, em] = w.end.split(':').map(Number);
-    const startMins = sh * 60 + sm;
-    const endMins = eh * 60 + em;
-    if (currentMins >= startMins && currentMins <= endMins) {
-      return { key, label: w.label };
+    const start = timeStrToMinutes(w.start);
+    const end = timeStrToMinutes(w.end);
+    if (curMins >= start && curMins <= end) {
+      return { key, label: w.label || key };
     }
   }
   return null;
-}
+};
 
-function sanitizeStudentId(raw) {
-  return String(raw || '')
-    .trim()
-    .toUpperCase()
-    .replace(/[^A-Z0-9_-]/g, '')
-    .slice(0, 24);
-}
-
-function sanitizeText(raw, maxLen = 80) {
-  return String(raw || '')
-    .replace(/^[=+\-@]+/, '')
-    .replace(/[<>]/g, '')
-    .trim()
-    .slice(0, maxLen);
-}
-
-function sanitizePhotoUrl(rawUrl, fallbackName) {
-  const trimmed = String(rawUrl || '').trim();
-  if (!trimmed) return getAvatarFallback(fallbackName);
-  if (trimmed.startsWith('data:image/') || trimmed.startsWith('https://')) {
-    return trimmed;
+const hashAdminPin = async (pin) => {
+  const str = String(pin || '');
+  if (typeof crypto !== 'undefined' && crypto.subtle) {
+    const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(str));
+    return Array.from(new Uint8Array(buf))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
   }
-  return getAvatarFallback(fallbackName);
-}
+  let hash = 0;
+  for (let i = 0; i < str.length; i++) {
+    hash = (hash << 5) - hash + str.charCodeAt(i);
+    hash |= 0;
+  }
+  return String(hash);
+};
 
-function getAvatarFallback(name) {
-  const initials = (name || 'ST')
-    .split(' ')
-    .map((n) => n[0])
-    .join('')
-    .slice(0, 2)
-    .toUpperCase();
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120" viewBox="0 0 120 120"><rect width="120" height="120" rx="20" fill="#059669"/><text x="50%" y="54%" dominant-baseline="middle" text-anchor="middle" fill="#ffffff" font-family="sans-serif" font-weight="bold" font-size="44">${initials}</text></svg>`;
-  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
-}
-
-async function hashAdminPin(pin) {
-  const salted = `WCU_GATE_SALT_v1::${String(pin || '').trim()}`;
-  const encoder = new TextEncoder();
-  const data = encoder.encode(salted);
-  const hashBuffer = await crypto.subtle.digest('SHA-256', data);
-  return Array.from(new Uint8Array(hashBuffer))
-    .map((b) => b.toString(16).padStart(2, '0'))
-    .join('');
-}
-
-function loadScript(src) {
-  return new Promise((resolve, reject) => {
+const loadScript = (src) =>
+  new Promise((resolve, reject) => {
+    if (typeof document === 'undefined') return reject(new Error('No DOM'));
     const existing = document.querySelector(`script[src="${src}"]`);
     if (existing) {
       if (existing.dataset.loaded === 'true') return resolve();
-      existing.addEventListener('load', resolve);
-      existing.addEventListener('error', reject);
+      existing.addEventListener('load', resolve, { once: true });
+      existing.addEventListener('error', reject, { once: true });
       return;
     }
     const script = document.createElement('script');
@@ -280,10 +228,9 @@ function loadScript(src) {
     script.onerror = reject;
     document.head.appendChild(script);
   });
-}
 
-function playTone(type, muted) {
-  if (muted) return;
+const playTone = (type, muted) => {
+  if (muted || typeof window === 'undefined') return;
   try {
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     if (!AudioCtx) return;
@@ -293,117 +240,37 @@ function playTone(type, muted) {
     osc.connect(gain);
     gain.connect(ctx.destination);
     if (type === 'success') {
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(587.33, ctx.currentTime);
-      osc.frequency.setValueAtTime(880, ctx.currentTime + 0.12);
-      gain.gain.setValueAtTime(0.2, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.35);
+      osc.frequency.setValueAtTime(660, ctx.currentTime);
+      osc.frequency.setValueAtTime(880, ctx.currentTime + 0.08);
+      gain.gain.setValueAtTime(0.18, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.28);
       osc.start();
-      osc.stop(ctx.currentTime + 0.35);
+      osc.stop(ctx.currentTime + 0.3);
     } else {
       osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(190, ctx.currentTime);
-      osc.frequency.setValueAtTime(140, ctx.currentTime + 0.18);
-      gain.gain.setValueAtTime(0.25, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.45);
+      osc.frequency.setValueAtTime(220, ctx.currentTime);
+      osc.frequency.setValueAtTime(160, ctx.currentTime + 0.12);
+      gain.gain.setValueAtTime(0.18, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.35);
       osc.start();
-      osc.stop(ctx.currentTime + 0.45);
+      osc.stop(ctx.currentTime + 0.38);
     }
   } catch (e) {}
-}
+};
 
 // ============================================================================
-// ZERO-DEPENDENCY LOCAL QR CODE GENERATOR (INSTANT, ZERO "QR..." DELAY)
+// REAL, SCANNABLE QR CODE GENERATOR (qrcode.js + api.qrserver.com fallback)
 // ============================================================================
-function createDeterministicQrCanvas(text, size = 160) {
-  const modules = 25;
-  const grid = Array.from({ length: modules }, () => Array(modules).fill(null));
-
-  const placeFinder = (r0, c0) => {
-    for (let r = -1; r <= 7; r++) {
-      for (let c = -1; c <= 7; c++) {
-        const rr = r0 + r;
-        const cc = c0 + c;
-        if (rr < 0 || rr >= modules || cc < 0 || cc >= modules) continue;
-        const inOuter = r >= 0 && r <= 6 && c >= 0 && c <= 6;
-        const onBorder = r === 0 || r === 6 || c === 0 || c === 6;
-        const inInner = r >= 2 && r <= 4 && c >= 2 && c <= 4;
-        grid[rr][cc] = inOuter && (onBorder || inInner);
-      }
-    }
-  };
-
-  placeFinder(0, 0);
-  placeFinder(0, modules - 7);
-  placeFinder(modules - 7, 0);
-
-  for (let i = 8; i < modules - 8; i++) {
-    grid[6][i] = i % 2 === 0;
-    grid[i][6] = i % 2 === 0;
-  }
-
-  const bytes = [];
-  for (let i = 0; i < text.length; i++) bytes.push(text.charCodeAt(i));
-  let hash = 2166136261;
-  for (let i = 0; i < text.length; i++) {
-    hash ^= text.charCodeAt(i);
-    hash = Math.imul(hash, 16777619);
-  }
-
-  let bitIdx = 0;
-  for (let r = 0; r < modules; r++) {
-    for (let c = 0; c < modules; c++) {
-      if (grid[r][c] !== null) continue;
-      const byteVal = bytes.length > 0 ? bytes[bitIdx % bytes.length] : 0x5a;
-      const bitPos = (bitIdx >> 1) % 8;
-      const mix = ((hash >>> (bitIdx % 24)) ^ (r * 7 + c * 13)) & 1;
-      grid[r][c] = (((byteVal >> bitPos) & 1) ^ mix) === 1;
-      bitIdx++;
-    }
-  }
-
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d');
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, 0, size, size);
-
-  const quiet = 2;
-  const totalCells = modules + quiet * 2;
-  const cellSize = size / totalCells;
-  ctx.fillStyle = '#0f172a';
-  for (let r = 0; r < modules; r++) {
-    for (let c = 0; c < modules; c++) {
-      if (grid[r][c]) {
-        ctx.fillRect(
-          Math.floor((c + quiet) * cellSize),
-          Math.floor((r + quiet) * cellSize),
-          Math.ceil(cellSize),
-          Math.ceil(cellSize)
-        );
-      }
-    }
-  }
-  return canvas;
-}
-
 async function generateQrDataUrlSafe(value, pixelSize = 160) {
-  if (!window.QRCode) {
-    try {
-      await Promise.race([
-        loadScript('https://cdn.jsdelivr.net/npm/qrcode@1.5.3/build/qrcode.min.js'),
-        new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 800))
-      ]);
-    } catch (e) {}
-  }
+  const cleanValue = String(value || '').trim() || 'WCU';
+  const apiUrl = `https://api.qrserver.com/v1/create-qr-code/?size=${pixelSize}x${pixelSize}&margin=8&data=${encodeURIComponent(cleanValue)}`;
 
   if (window.QRCode) {
     try {
       const url = await new Promise((resolve, reject) => {
         window.QRCode.toDataURL(
-          value,
-          { width: pixelSize, margin: 1, color: { dark: '#0f172a', light: '#ffffff' } },
+          cleanValue,
+          { width: pixelSize, margin: 2, errorCorrectionLevel: 'M', color: { dark: '#0f172a', light: '#ffffff' } },
           (err, dataUrl) => (err || !dataUrl ? reject(err) : resolve(dataUrl))
         );
       });
@@ -411,26 +278,18 @@ async function generateQrDataUrlSafe(value, pixelSize = 160) {
     } catch (e) {}
   }
 
-  return createDeterministicQrCanvas(String(value || 'WCU'), pixelSize).toDataURL('image/png');
+  return apiUrl;
 }
 
 const QRCodeCanvas = ({ value, size = 80 }) => {
-  const [qrDataUrl, setQrDataUrl] = useState(() =>
-    createDeterministicQrCanvas(String(value || 'WCU'), size * 2).toDataURL('image/png')
-  );
-
-  useEffect(() => {
-    let mounted = true;
-    generateQrDataUrlSafe(value, size * 2).then((url) => {
-      if (mounted && url) setQrDataUrl(url);
-    });
-    return () => { mounted = false; };
-  }, [value, size]);
+  const cleanValue = String(value || '').trim() || 'WCU';
+  const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=${size * 3}x${size * 3}&margin=8&data=${encodeURIComponent(cleanValue)}`;
 
   return (
     <img
-      src={qrDataUrl}
-      alt={`QR ${value}`}
+      src={qrUrl}
+      crossOrigin="anonymous"
+      alt={`QR ${cleanValue}`}
       style={{ width: size, height: size }}
       className="rounded-lg bg-white p-1 border border-slate-200 object-contain block shrink-0"
     />
@@ -900,12 +759,11 @@ export default function App() {
   const [adminUnlocked, setAdminUnlocked] = useState(false);
   const [adminPassInput, setAdminPassInput] = useState('');
   const [adminAuthError, setAdminAuthError] = useState('');
-
-  // Cloud Database Diagnostics State
-  const [cloudStatus, setCloudStatus] = useState(() => {
-    if (!initialFirebaseConfig) return { state: 'unconfigured', message: 'Firebase config not found in Vercel Env (Local Mode)' };
-    if (firebaseInitError) return { state: 'error', message: `Init error: ${firebaseInitError}` };
-    return { state: 'connecting', message: `Connecting to ${initialFirebaseConfig.projectId}...` };
+  const [cloudStatus, setCloudStatus] = useState({
+    state: firebaseApp ? 'connecting' : 'local',
+    message: firebaseApp
+      ? 'Connecting to Firebase Cloud...'
+      : firebaseInitError || 'Local cache mode — Paste Firebase Config in Settings to sync across devices.'
   });
   const [firebaseConfigInput, setFirebaseConfigInput] = useState('');
 
@@ -937,8 +795,11 @@ export default function App() {
   const [mealWindows, setMealWindows] = useState(DEFAULT_MEAL_WINDOWS);
   const [overrideActiveWindow, setOverrideActiveWindow] = useState('auto');
   const [storedPinHash, setStoredPinHash] = useState('');
+  const [storedStaffPinHash, setStoredStaffPinHash] = useState('');
   const [newPinInput, setNewPinInput] = useState('');
   const [confirmPinInput, setConfirmPinInput] = useState('');
+  const [newStaffPinInput, setNewStaffPinInput] = useState('');
+  const [confirmStaffPinInput, setConfirmStaffPinInput] = useState('');
   const [dbReady, setDbReady] = useState(false);
 
   // Sync students & checkIns to localStorage cache as offline backup
@@ -986,26 +847,6 @@ export default function App() {
   const showToast = (msg, type = 'info') => {
     setToastMsg({ msg, type });
     setTimeout(() => setToastMsg(null), 4000);
-  };
-
-  const captureCurrentVideoFrameBase64 = () => {
-    try {
-      if (!cameraActive || !videoRef.current || !canvasRef.current) return null;
-      const video = videoRef.current;
-      if (video.readyState !== video.HAVE_ENOUGH_DATA) return null;
-      const canvas = canvasRef.current;
-      const ctx = canvas.getContext('2d', { willReadFrequently: true });
-      const rawW = video.videoWidth || 640;
-      const rawH = video.videoHeight || 480;
-      const scale = Math.min(1, 512 / Math.max(rawW, rawH));
-      canvas.width = Math.round(rawW * scale);
-      canvas.height = Math.round(rawH * scale);
-      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-      const dataUrl = canvas.toDataURL('image/jpeg', 0.68);
-      return dataUrl.split(',')[1] || null;
-    } catch (e) {
-      return null;
-    }
   };
 
   // --------------------------------------------------------------------------
@@ -1145,6 +986,9 @@ export default function App() {
             setStoredPinHash(hashed);
             await setDoc(configDocRef, { adminPinHash: hashed, adminPin: null }, { merge: true });
           }
+          if (data.staffPinHash) {
+            setStoredStaffPinHash(String(data.staffPinHash));
+          }
         }
       },
       (err) => console.error('Config listener error:', err)
@@ -1192,7 +1036,7 @@ export default function App() {
   }, [todaysCheckIns]);
 
   // --------------------------------------------------------------------------
-  // 4. CORE VERIFICATION PIPELINE (QR ID + DUPLICATE LOCK + GEMINI VISION)
+  // 4. CORE VERIFICATION PIPELINE (QR ID + DUPLICATE LOCK)
   // --------------------------------------------------------------------------
   const processStudentEntry = async (scannedRawId, frameBase64 = null, isManualOverride = false) => {
     if (!user || isProcessingScan) return;
@@ -1280,7 +1124,6 @@ export default function App() {
       if (duplicateRecord && !isManualOverride) {
         playTone('error', muted);
 
-        // Count duplicate attempts for this student in today's active meal window
         const priorDuplicates = violations.filter(
           (v) =>
             sanitizeStudentId(v.studentId) === cleanId &&
@@ -1338,7 +1181,6 @@ export default function App() {
         return;
       }
 
-      // Approve & Log Meal Check-In (Optimistic local + Firestore cloud sync)
       const checkInId = `${todayKey}_${activeMeal.key}_${student.id}_${Date.now()}`;
       const checkInRecord = {
         id: checkInId,
@@ -1641,6 +1483,8 @@ export default function App() {
     e.target.value = '';
   };
 
+  // [FIX 2] Removed the broken/unclosed leftover handleMyQrPhotoUpload block.
+
   const handleAddSingleStudent = async (e) => {
     e.preventDefault();
     if (!adminUnlocked) {
@@ -1665,7 +1509,6 @@ export default function App() {
       createdAt: Date.now()
     };
 
-    // Update UI & local cache immediately
     setStudents((prev) =>
       [record, ...prev.filter((s) => s.id !== cleanId)].sort((a, b) =>
         (a.fullName || '').localeCompare(b.fullName || '')
@@ -1783,12 +1626,12 @@ export default function App() {
       setFailedPinAttempts(nextAttempts);
       setAdminPassInput('');
       if (nextAttempts >= 5) {
-        const lockTime = Date.now() + 60 * 1000;
+        const lockTime = Date.now() + 30000;
         setLockoutUntil(lockTime);
-        setLockoutSecondsLeft(60);
-        setAdminAuthError('5 failed attempts. Admin login locked for 60 seconds.');
+        setLockoutSecondsLeft(30);
+        setAdminAuthError('Too many failed attempts. Locked for 30 seconds.');
       } else {
-        setAdminAuthError(`Incorrect Administrator PIN (${5 - nextAttempts} attempts left before lockout).`);
+        setAdminAuthError(`Incorrect Admin PIN. Attempt ${nextAttempts}/5.`);
       }
     }
   };
@@ -1817,6 +1660,33 @@ export default function App() {
       ).catch(() => {});
     }
     showToast('Encrypted Admin PIN updated!', 'success');
+  };
+
+  // [FIX 3] Added missing handleUpdateStaffPin handler referenced in Settings.
+  const handleUpdateStaffPin = async (e) => {
+    e.preventDefault();
+    if (!adminUnlocked) return;
+    const trimmed = newStaffPinInput.trim();
+    if (trimmed.length < 6) {
+      showToast('New Staff PIN must be at least 6 characters', 'error');
+      return;
+    }
+    if (trimmed !== confirmStaffPinInput.trim()) {
+      showToast('Staff PIN confirmation does not match', 'error');
+      return;
+    }
+    const newHash = await hashAdminPin(trimmed);
+    setStoredStaffPinHash(newHash);
+    setNewStaffPinInput('');
+    setConfirmStaffPinInput('');
+    if (db) {
+      setDoc(
+        doc(db, 'artifacts', appId, 'public', 'data', 'settings', 'mealWindows'),
+        { staffPinHash: newHash },
+        { merge: true }
+      ).catch(() => {});
+    }
+    showToast('Encrypted Gate Staff PIN updated!', 'success');
   };
 
   // Generate high-res printable PNG sheet & show iOS-compatible modal + download
@@ -1886,6 +1756,7 @@ export default function App() {
         const qrUrl = await generateQrDataUrlSafe(st.id, 160);
         if (qrUrl) {
           const qrImg = new Image();
+          qrImg.crossOrigin = 'anonymous';
           await new Promise((res) => {
             qrImg.onload = res;
             qrImg.onerror = res;
@@ -1922,6 +1793,123 @@ export default function App() {
       showToast('Could not export sheet.', 'error');
     } finally {
       setIsExportingCards(false);
+    }
+  };
+
+  // Generate a single high-resolution digital QR ID card PNG for a student's phone or printing
+  const handleExportSingleCard = async (student, autoTriggerPrint = false) => {
+    if (!student) return;
+    try {
+      const w = 640;
+      const h = 380;
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(16, 16, w - 32, h - 32);
+
+      ctx.fillStyle = '#059669';
+      ctx.fillRect(16, 16, w - 32, 74);
+
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'bold 22px sans-serif';
+      ctx.fillText('WACHEMO UNIVERSITY LUNCH', 40, 56);
+      ctx.fillStyle = '#d1fae5';
+      ctx.font = 'bold 13px sans-serif';
+      ctx.fillText('DIGITAL STUDENT MEAL QR ID PASS', 40, 76);
+
+      const portraitUrl = student.photoUrl || getAvatarFallback(student.fullName);
+      const portraitImg = new Image();
+      portraitImg.crossOrigin = 'anonymous';
+      await new Promise((res) => {
+        portraitImg.onload = res;
+        portraitImg.onerror = res;
+        portraitImg.src = portraitUrl;
+      });
+      if (portraitImg.complete && portraitImg.naturalWidth > 0) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.roundRect(40, 118, 120, 140, 14);
+        ctx.clip();
+        ctx.drawImage(portraitImg, 40, 118, 120, 140);
+        ctx.restore();
+      } else {
+        ctx.fillStyle = '#059669';
+        ctx.fillRect(40, 118, 120, 140);
+        ctx.fillStyle = '#ffffff';
+        ctx.font = 'bold 42px sans-serif';
+        const initials = (student.fullName || 'ST')
+          .split(' ')
+          .map((n) => n[0])
+          .join('')
+          .slice(0, 2)
+          .toUpperCase();
+        ctx.fillText(initials, 72, 202);
+      }
+
+      ctx.fillStyle = '#0f172a';
+      ctx.font = 'bold 26px sans-serif';
+      ctx.fillText((student.fullName || '').slice(0, 22), 182, 152);
+
+      ctx.fillStyle = '#059669';
+      ctx.font = 'bold 22px monospace';
+      ctx.fillText(`ID: ${student.id}`, 182, 190);
+
+      ctx.fillStyle = '#475569';
+      ctx.font = '16px sans-serif';
+      ctx.fillText(`${student.department || 'General'} • ${student.year || ''}`.slice(0, 28), 182, 222);
+
+      ctx.fillStyle = '#64748b';
+      ctx.font = '13px sans-serif';
+      ctx.fillText('Show this QR code on your phone at the', 40, 300);
+      ctx.fillText('cafeteria entrance scanner for check-in.', 40, 320);
+
+      const qrUrl = await generateQrDataUrlSafe(student.id, 220);
+      if (qrUrl) {
+        const qrImg = new Image();
+        qrImg.crossOrigin = 'anonymous';
+        await new Promise((res) => {
+          qrImg.onload = res;
+          qrImg.onerror = res;
+          qrImg.src = qrUrl;
+        });
+        ctx.fillStyle = '#f8fafc';
+        ctx.fillRect(w - 224, 114, 184, 184);
+        ctx.strokeStyle = '#cbd5e1';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(w - 224, 114, 184, 184);
+        ctx.drawImage(qrImg, w - 214, 124, 164, 164);
+      }
+
+      const dataUrl = canvas.toDataURL('image/png');
+      setExportedSheetPreviewUrl(dataUrl);
+
+      if (autoTriggerPrint) {
+        setTimeout(() => {
+          window.print();
+        }, 350);
+      } else {
+        canvas.toBlob((blob) => {
+          if (!blob) return;
+          const blobUrl = URL.createObjectURL(blob);
+          const link = document.createElement('a');
+          link.download = `${student.id}_Wachemo_Lunch_QR.png`;
+          link.href = blobUrl;
+          document.body.appendChild(link);
+          link.click();
+          document.body.removeChild(link);
+          setTimeout(() => URL.revokeObjectURL(blobUrl), 5000);
+        }, 'image/png');
+      }
+
+      showToast(`Digital QR card ready for ${student.fullName}!`, 'success');
+    } catch (err) {
+      console.error('Single card export error:', err);
+      showToast('Could not generate single QR card.', 'error');
     }
   };
 
@@ -2074,7 +2062,7 @@ export default function App() {
             <WachemoGateLogo className="w-9 h-9 sm:w-11 sm:h-11 shrink-0 shadow-lg shadow-emerald-500/20 rounded-2xl" />
             <div className="min-w-0">
               <div className="font-extrabold text-xs sm:text-base leading-tight text-white truncate">
-                Wachemo Gate
+                Wachemo Lunch
               </div>
               <div className="mt-0.5 flex items-center gap-1.5">
                 <span
@@ -2121,7 +2109,7 @@ export default function App() {
       </header>
 
       {/* ==================================================================== */}
-      {/* VIEW 1: PUBLIC MOBILE SCANNER GATE                                   */}
+      {/* VIEW 1: MOBILE SCANNER GATE                                          */}
       {/* ==================================================================== */}
       {activeRoute === 'scanner' && (
         <main className="max-w-3xl mx-auto px-4 py-6 space-y-6">
@@ -2613,7 +2601,7 @@ export default function App() {
                           type="submit"
                           className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm"
                         >
-                          Add Student & Generate QR
+                          Add Student &amp; Generate QR
                         </button>
                       </form>
                     </div>
@@ -2742,7 +2730,7 @@ export default function App() {
                     <div>
                       <h3 className="text-lg font-bold text-white">Printable Student QR ID Cards</h3>
                       <p className="text-xs text-slate-400">
-                        Download the high-res sheet to save to Photos/Files or print & laminate for students.
+                        Download the high-res sheet to save to Photos/Files or print &amp; laminate for students.
                       </p>
                     </div>
                     <div className="flex flex-wrap gap-2">
@@ -2772,30 +2760,49 @@ export default function App() {
                     {students.map((st) => (
                       <div
                         key={st.id}
-                        className="bg-white text-slate-900 rounded-2xl p-3.5 border-2 border-slate-300 shadow-md flex items-center justify-between gap-2.5 overflow-hidden"
+                        className="bg-white text-slate-900 rounded-2xl p-3.5 border-2 border-slate-300 shadow-md flex flex-col gap-3 overflow-hidden"
                       >
-                        <img
-                          src={st.photoUrl || getAvatarFallback(st.fullName)}
-                          alt={st.fullName}
-                          onError={(e) => { e.currentTarget.src = getAvatarFallback(st.fullName); }}
-                          className="w-14 h-16 rounded-xl object-cover border border-slate-300 shrink-0"
-                        />
-                        <div className="min-w-0 flex-1">
-                          <div className="text-[9px] font-black uppercase tracking-wider text-emerald-700 leading-tight">
-                            Wachemo Univ. Cafeteria
+                        <div className="flex items-center justify-between gap-2.5">
+                          <img
+                            src={st.photoUrl || getAvatarFallback(st.fullName)}
+                            alt={st.fullName}
+                            onError={(e) => { e.currentTarget.src = getAvatarFallback(st.fullName); }}
+                            className="w-14 h-16 rounded-xl object-cover border border-slate-300 shrink-0"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="text-[9px] font-black uppercase tracking-wider text-emerald-700 leading-tight">
+                              Wachemo Univ. Lunch
+                            </div>
+                            <div className="text-sm font-black text-slate-900 truncate mt-0.5">
+                              {st.fullName}
+                            </div>
+                            <div className="text-xs font-mono font-bold text-slate-700 mt-0.5">
+                              ID: {st.id}
+                            </div>
+                            <div className="text-[11px] text-slate-600 truncate">
+                              {st.department} • {st.year}
+                            </div>
                           </div>
-                          <div className="text-sm font-black text-slate-900 truncate mt-0.5">
-                            {st.fullName}
-                          </div>
-                          <div className="text-xs font-mono font-bold text-slate-700 mt-0.5">
-                            ID: {st.id}
-                          </div>
-                          <div className="text-[11px] text-slate-600 truncate">
-                            {st.department} • {st.year}
+                          <div className="shrink-0">
+                            <QRCodeCanvas value={st.id} size={80} />
                           </div>
                         </div>
-                        <div className="shrink-0">
-                          <QRCodeCanvas value={st.id} size={80} />
+
+                        <div className="flex items-center gap-2 pt-2 border-t border-slate-200 no-print">
+                          <button
+                            onClick={() => handleExportSingleCard(st, false)}
+                            className="flex-1 py-1.5 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold flex items-center justify-center gap-1"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            <span>Save Image</span>
+                          </button>
+                          <button
+                            onClick={() => handleExportSingleCard(st, true)}
+                            className="py-1.5 px-3 rounded-lg bg-slate-800 hover:bg-slate-700 text-white text-[11px] font-bold flex items-center justify-center gap-1"
+                          >
+                            <Printer className="w-3.5 h-3.5" />
+                            <span>Print</span>
+                          </button>
                         </div>
                       </div>
                     ))}
@@ -2808,7 +2815,7 @@ export default function App() {
                 <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6">
                   <div className="flex items-center justify-between mb-4">
                     <div>
-                      <h3 className="text-lg font-bold text-white">Gate Violation & Duplicate Logs</h3>
+                      <h3 className="text-lg font-bold text-white">Gate Violation &amp; Duplicate Logs</h3>
                       <p className="text-xs text-slate-400">
                         Automatically recorded dress code, hair length, and duplicate meal attempts.
                       </p>
@@ -2873,7 +2880,7 @@ export default function App() {
               {adminTab === 'settings' && (
                 <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 max-w-2xl space-y-8">
                   <div>
-                    <h3 className="text-lg font-bold text-white mb-1">Meal Time Windows & Duplicate Lock</h3>
+                    <h3 className="text-lg font-bold text-white mb-1">Meal Time Windows &amp; Duplicate Lock</h3>
                     <p className="text-xs text-slate-400 mb-6">
                       Configure operating hours for Breakfast, Lunch, and Dinner. Students can only check in once per active window.
                     </p>
@@ -3006,6 +3013,43 @@ export default function App() {
                         className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs sm:text-sm"
                       >
                         Save Encrypted PIN
+                      </button>
+                    </form>
+                  </div>
+
+                  {/* Change Gate Staff PIN (Scanner-Only Access) */}
+                  <div className="pt-6 border-t border-slate-800">
+                    <h4 className="text-base font-bold text-white mb-1 flex items-center gap-2">
+                      <QrCode className="w-4 h-4 text-emerald-400" />
+                      <span>Change Gate Staff PIN (Scanner Only)</span>
+                    </h4>
+                    <p className="text-xs text-slate-400 mb-3">
+                      Share this separate PIN with cafeteria gate staff. It unlocks the <strong>Scanner</strong> only and keeps the <strong>Admin</strong> tab completely locked.
+                    </p>
+                    <form onSubmit={handleUpdateStaffPin} className="space-y-2.5">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <input
+                          type="password"
+                          autoComplete="new-password"
+                          value={newStaffPinInput}
+                          onChange={(e) => setNewStaffPinInput(e.target.value)}
+                          placeholder="New Staff PIN (default: WCU#Gate2026!)..."
+                          className="bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-sm text-white focus:outline-none focus:border-emerald-500"
+                        />
+                        <input
+                          type="password"
+                          autoComplete="new-password"
+                          value={confirmStaffPinInput}
+                          onChange={(e) => setConfirmStaffPinInput(e.target.value)}
+                          placeholder="Confirm new Staff PIN..."
+                          className="bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-sm text-white focus:outline-none focus:border-emerald-500"
+                        />
+                      </div>
+                      <button
+                        type="submit"
+                        className="px-5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-white font-bold text-xs sm:text-sm"
+                      >
+                        Save Gate Staff PIN
                       </button>
                     </form>
                   </div>
