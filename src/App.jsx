@@ -46,236 +46,52 @@ import {
 } from 'lucide-react';
 
 // ============================================================================
-// FIREBASE INITIALIZATION (WITH LOCAL FALLBACK)
+// REAL, SCANNABLE QR CODE GENERATOR (LOCAL qrcode.js + api.qrserver.com FALLBACK)
 // ============================================================================
-const appId = typeof __app_id !== 'undefined' ? __app_id : 'wachemo-lunch-app';
-
-function parseFirebaseConfigRaw(raw) {
-  if (!raw) return null;
-  if (typeof raw === 'object') return raw;
+async function generateQrDataUrlSafe(value, pixelSize = 240) {
+  const cleanValue = String(value || '').trim() || 'WCU';
   try {
-    return JSON.parse(raw);
-  } catch (e) {
-    try {
-      const cleaned = String(raw)
-        .replace(/const\s+\w+\s*=\s*/, '')
-        .replace(/;?\s*$/, '')
-        .replace(/(['"])?([a-zA-Z0-9_]+)(['"])?\s*:/g, '"$2":')
-        .replace(/'/g, '"');
-      return JSON.parse(cleaned);
-    } catch (e2) {
-      return null;
-    }
-  }
-}
-
-let initialFirebaseConfig = null;
-let firebaseApp = null;
-let auth = null;
-let db = null;
-let firebaseInitError = '';
-
-try {
-  const overrideRaw = typeof window !== 'undefined' ? localStorage.getItem('wcu_firebase_config_override') : null;
-  if (overrideRaw) {
-    initialFirebaseConfig = parseFirebaseConfigRaw(overrideRaw);
-  } else if (typeof __firebase_config !== 'undefined' && __firebase_config) {
-    initialFirebaseConfig = parseFirebaseConfigRaw(__firebase_config);
-  } else if (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.VITE_FIREBASE_API_KEY) {
-    initialFirebaseConfig = {
-      apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
-      authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
-      projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID,
-      storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET,
-      messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID,
-      appId: import.meta.env.VITE_FIREBASE_APP_ID
-    };
-  }
-
-  if (initialFirebaseConfig && initialFirebaseConfig.apiKey && initialFirebaseConfig.projectId) {
-    firebaseApp = getApps().length === 0 ? initializeApp(initialFirebaseConfig) : getApps()[0];
-    auth = getAuth(firebaseApp);
-    db = getFirestore(firebaseApp);
-  }
-} catch (err) {
-  firebaseInitError = err.message || 'Firebase init failed';
-}
-
-// ============================================================================
-// DEFAULT DATA & HELPERS
-// ============================================================================
-const DEFAULT_MEAL_WINDOWS = {
-  breakfast: { label: 'Breakfast', start: '06:30', end: '09:30' },
-  lunch: { label: 'Lunch', start: '11:30', end: '14:30' },
-  dinner: { label: 'Dinner', start: '17:30', end: '20:30' }
-};
-
-const SAMPLE_STUDENTS = [
-  { id: 'WCU150101', fullName: 'Abebe Kebede', department: 'Software Engineering', gender: 'Male', year: '3rd', status: 'Active', photoUrl: '' },
-  { id: 'WCU150102', fullName: 'Tigist Haile', department: 'Computer Science', gender: 'Female', year: '2nd', status: 'Active', photoUrl: '' },
-  { id: 'WCU150103', fullName: 'Dawit Bekele', department: 'Civil Engineering', gender: 'Male', year: '4th', status: 'Active', photoUrl: '' }
-];
-
-function sanitizeStudentId(raw) {
-  return String(raw || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
-}
-
-function sanitizeText(raw, maxLen = 60) {
-  return String(raw || '').trim().replace(/[<>]/g, '').slice(0, maxLen);
-}
-
-function sanitizePhotoUrl(raw) {
-  const s = String(raw || '').trim();
-  if (s.startsWith('data:image/') || s.startsWith('http://') || s.startsWith('https://')) return s;
-  return '';
-}
-
-function getAvatarFallback(name) {
-  const initials = String(name || 'ST')
-    .split(' ')
-    .filter(Boolean)
-    .map((n) => n[0])
-    .join('')
-    .slice(0, 2)
-    .toUpperCase() || 'ST';
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120"><rect width="120" height="120" rx="20" fill="#059669"/><text x="50%" y="54%" dominant-baseline="middle" text-anchor="middle" fill="#ffffff" font-family="sans-serif" font-weight="bold" font-size="44">${initials}</text></svg>`;
-  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
-}
-
-function getTodayKey() {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
-
-function getRecentDaysList(daysCount = 7) {
-  const list = [];
-  const today = new Date();
-  for (let i = daysCount - 1; i >= 0; i--) {
-    const d = new Date(today);
-    d.setDate(today.getDate() - i);
-    const dateKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-    list.push({
-      dateKey,
-      dayShort: d.toLocaleDateString('en-US', { weekday: 'short' }),
-      dayFull: d.toLocaleDateString('en-US', { weekday: 'long' }),
-      monthDay: d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
-      isToday: i === 0
-    });
-  }
-  return list;
-}
-
-function getCurrentMealWindow(windows) {
-  const now = new Date();
-  const mins = now.getHours() * 60 + now.getMinutes();
-  for (const key of ['breakfast', 'lunch', 'dinner']) {
-    const win = windows[key];
-    if (!win) continue;
-    const [sh, sm] = win.start.split(':').map(Number);
-    const [eh, em] = win.end.split(':').map(Number);
-    if (mins >= sh * 60 + sm && mins <= eh * 60 + em) {
-      return { key, label: win.label };
-    }
-  }
-  return null;
-}
-
-function playTone(type, muted) {
-  if (muted) return;
-  try {
-    const AudioCtx = window.AudioContext || window.webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    if (type === 'success') {
-      osc.frequency.setValueAtTime(660, ctx.currentTime);
-      osc.frequency.setValueAtTime(880, ctx.currentTime + 0.08);
-      gain.gain.setValueAtTime(0.18, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.25);
-      osc.start();
-      osc.stop(ctx.currentTime + 0.26);
-    } else {
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(220, ctx.currentTime);
-      gain.gain.setValueAtTime(0.2, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.35);
-      osc.start();
-      osc.stop(ctx.currentTime + 0.36);
+    await loadScript('https://cdn.jsdelivr.net/npm/qrcode@1.5.3/build/qrcode.min.js');
+    if (window.QRCode && typeof window.QRCode.toDataURL === 'function') {
+      return await window.QRCode.toDataURL(cleanValue, {
+        width: pixelSize,
+        margin: 2,
+        errorCorrectionLevel: 'M',
+        color: { dark: '#000000', light: '#ffffff' }
+      });
     }
   } catch (e) {}
-}
-
-async function hashAdminPin(pin) {
-  const enc = new TextEncoder().encode(String(pin));
-  const buf = await crypto.subtle.digest('SHA-256', enc);
-  return Array.from(new Uint8Array(buf))
-    .map((b) => b.toString(16).padStart(2, '0'))
-    .join('');
-}
-
-const loadedScripts = new Set();
-function loadScript(src) {
-  if (loadedScripts.has(src)) return Promise.resolve();
-  return new Promise((resolve, reject) => {
-    const s = document.createElement('script');
-    s.src = src;
-    s.async = true;
-    s.onload = () => {
-      loadedScripts.add(src);
-      resolve();
-    };
-    s.onerror = reject;
-    document.head.appendChild(s);
-  });
-}
-
-// ============================================================================
-// WACHEMO LUNCH SHIELD & DINING LOGO
-// ============================================================================
-const WachemoGateLogo = ({ className = 'w-10 h-10' }) => (
-  <svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" className={className}>
-    <defs>
-      <linearGradient id="wlBg" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
-        <stop offset="0%" stopColor="#064e3b" />
-        <stop offset="100%" stopColor="#022c22" />
-      </linearGradient>
-      <linearGradient id="wlGold" x1="16" y1="12" x2="48" y2="52" gradientUnits="userSpaceOnUse">
-        <stop offset="0%" stopColor="#fde047" />
-        <stop offset="100%" stopColor="#f59e0b" />
-      </linearGradient>
-    </defs>
-    <rect width="64" height="64" rx="16" fill="url(#wlBg)" />
-    <path
-      d="M32 10L50 17V31C50 42.2 42.3 50.6 32 54C21.7 50.6 14 42.2 14 31V17L32 10Z"
-      fill="#065f46"
-      stroke="url(#wlGold)"
-      strokeWidth="2.5"
-    />
-    <circle cx="32" cy="31" r="10.5" stroke="#34d399" strokeWidth="2.2" />
-    <path d="M26 22V30M24 22V27C24 28.5 25 29.5 26 29.5C27 29.5 28 28.5 28 27V22M26 30V41" stroke="url(#wlGold)" strokeWidth="2.2" strokeLinecap="round" />
-    <path d="M38 22C36 22 34.8 24.2 34.8 27C34.8 29.2 36 30.8 38 30.8V41" stroke="url(#wlGold)" strokeWidth="2.2" strokeLinecap="round" />
-  </svg>
-);
-
-// ============================================================================
-// REAL, SCANNABLE QR CODE GENERATOR (api.qrserver.com)
-// ============================================================================
-async function generateQrDataUrlSafe(value, pixelSize = 200) {
-  const cleanValue = String(value || '').trim() || 'WCU';
   return `https://api.qrserver.com/v1/create-qr-code/?size=${pixelSize}x${pixelSize}&margin=8&data=${encodeURIComponent(cleanValue)}`;
 }
 
 const QRCodeCanvas = ({ value, size = 80 }) => {
   const cleanValue = String(value || '').trim() || 'WCU';
-  const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=${size * 3}x${size * 3}&margin=8&data=${encodeURIComponent(cleanValue)}`;
+  const [src, setSrc] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    generateQrDataUrlSafe(cleanValue, Math.max(200, size * 3)).then((url) => {
+      if (active) setSrc(url);
+    });
+    return () => {
+      active = false;
+    };
+  }, [cleanValue, size]);
+
+  if (!src) {
+    return (
+      <div
+        style={{ width: size, height: size }}
+        className="rounded-lg bg-slate-100 border border-slate-200 flex items-center justify-center text-[9px] text-slate-400 shrink-0"
+      >
+        QR...
+      </div>
+    );
+  }
 
   return (
     <img
-      src={qrUrl}
-      crossOrigin="anonymous"
+      src={src}
       alt={`QR ${cleanValue}`}
       style={{ width: size, height: size }}
       className="rounded-lg bg-white p-1 border border-slate-200 object-contain block shrink-0"
@@ -1454,18 +1270,137 @@ export default function App() {
               )}
 
               {adminTab === 'settings' && (
-                <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 max-w-xl">
-                  <h3 className="text-lg font-bold mb-2">Meal Window Override</h3>
-                  <select
-                    value={overrideActiveWindow}
-                    onChange={(e) => setOverrideActiveWindow(e.target.value)}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-sm text-white"
-                  >
-                    <option value="auto">Automatic Clock Schedule</option>
-                    <option value="breakfast">Force Active: Breakfast</option>
-                    <option value="lunch">Force Active: Lunch</option>
-                    <option value="dinner">Force Active: Dinner</option>
-                  </select>
+                <div className="space-y-6 max-w-2xl">
+                  <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 space-y-4">
+                    <h3 className="text-lg font-bold text-white">Meal Window Override &amp; Schedule</h3>
+                    <div>
+                      <label className="block text-xs text-slate-400 mb-1.5 font-semibold">Active Mode</label>
+                      <select
+                        value={overrideActiveWindow}
+                        onChange={async (e) => {
+                          const next = e.target.value;
+                          setOverrideActiveWindow(next);
+                          if (db) {
+                            await setDoc(
+                              doc(db, 'artifacts', appId, 'public', 'data', 'settings', 'mealWindows'),
+                              { windows: mealWindows, overrideActiveWindow: next },
+                              { merge: true }
+                            ).catch(() => {});
+                          }
+                          showToast(`Active window set to ${next}`, 'success');
+                        }}
+                        className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-sm text-white"
+                      >
+                        <option value="auto">Automatic Clock Schedule</option>
+                        <option value="breakfast">Force Active: Breakfast</option>
+                        <option value="lunch">Force Active: Lunch</option>
+                        <option value="dinner">Force Active: Dinner</option>
+                      </select>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2">
+                      {['breakfast', 'lunch', 'dinner'].map((key) => (
+                        <div key={key} className="bg-slate-950 border border-slate-800 rounded-2xl p-3 space-y-2">
+                          <div className="text-xs font-bold text-emerald-400 uppercase">{mealWindows[key]?.label || key}</div>
+                          <div>
+                            <label className="text-[10px] text-slate-400 block">Start</label>
+                            <input
+                              type="time"
+                              value={mealWindows[key]?.start || '00:00'}
+                              onChange={(e) =>
+                                setMealWindows((prev) => ({
+                                  ...prev,
+                                  [key]: { ...prev[key], start: e.target.value }
+                                }))
+                              }
+                              className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-xs text-white"
+                            />
+                          </div>
+                          <div>
+                            <label className="text-[10px] text-slate-400 block">End</label>
+                            <input
+                              type="time"
+                              value={mealWindows[key]?.end || '00:00'}
+                              onChange={(e) =>
+                                setMealWindows((prev) => ({
+                                  ...prev,
+                                  [key]: { ...prev[key], end: e.target.value }
+                                }))
+                              }
+                              className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-xs text-white"
+                            />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    <button
+                      onClick={async () => {
+                        if (db) {
+                          await setDoc(
+                            doc(db, 'artifacts', appId, 'public', 'data', 'settings', 'mealWindows'),
+                            { windows: mealWindows, overrideActiveWindow },
+                            { merge: true }
+                          ).catch(() => {});
+                        }
+                        showToast('Meal window schedule saved!', 'success');
+                      }}
+                      className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs"
+                    >
+                      Save Meal Schedule
+                    </button>
+                  </div>
+
+                  <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 space-y-4">
+                    <h3 className="text-lg font-bold text-white flex items-center gap-2">
+                      <ShieldCheck className="w-5 h-5 text-emerald-400" />
+                      <span>Change Admin PIN</span>
+                    </h3>
+                    <form
+                      onSubmit={async (e) => {
+                        e.preventDefault();
+                        if (!newPinInput.trim() || newPinInput.trim().length < 4) {
+                          return showToast('PIN must be at least 4 characters', 'error');
+                        }
+                        if (newPinInput !== confirmPinInput) {
+                          return showToast('PINs do not match', 'error');
+                        }
+                        const hashed = await hashAdminPin(newPinInput.trim());
+                        setStoredPinHash(hashed);
+                        setNewPinInput('');
+                        setConfirmPinInput('');
+                        if (db) {
+                          await setDoc(
+                            doc(db, 'artifacts', appId, 'public', 'data', 'settings', 'mealWindows'),
+                            { adminPinHash: hashed },
+                            { merge: true }
+                          ).catch(() => {});
+                        }
+                        showToast('Admin PIN updated!', 'success');
+                      }}
+                      className="space-y-3"
+                    >
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <input
+                          type="password"
+                          placeholder="New Admin PIN"
+                          value={newPinInput}
+                          onChange={(e) => setNewPinInput(e.target.value)}
+                          className="bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-sm text-white"
+                        />
+                        <input
+                          type="password"
+                          placeholder="Confirm New PIN"
+                          value={confirmPinInput}
+                          onChange={(e) => setConfirmPinInput(e.target.value)}
+                          className="bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-sm text-white"
+                        />
+                      </div>
+                      <button type="submit" className="px-5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-white font-bold text-xs">
+                        Update Admin PIN
+                      </button>
+                    </form>
+                  </div>
                 </div>
               )}
             </div>
