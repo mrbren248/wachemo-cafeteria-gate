@@ -46,48 +46,17 @@ import {
 } from 'lucide-react';
 
 // ============================================================================
-// REAL, SCANNABLE QR CODE GENERATOR (LOCAL qrcode.js + api.qrserver.com FALLBACK)
+// REAL, SCANNABLE QR CODE GENERATOR (api.qrserver.com DIRECT)
 // ============================================================================
 async function generateQrDataUrlSafe(value, pixelSize = 240) {
   const cleanValue = String(value || '').trim() || 'WCU';
-  try {
-    await loadScript('https://cdn.jsdelivr.net/npm/qrcode@1.5.3/build/qrcode.min.js');
-    if (window.QRCode && typeof window.QRCode.toDataURL === 'function') {
-      return await window.QRCode.toDataURL(cleanValue, {
-        width: pixelSize,
-        margin: 2,
-        errorCorrectionLevel: 'M',
-        color: { dark: '#000000', light: '#ffffff' }
-      });
-    }
-  } catch (e) {}
   return `https://api.qrserver.com/v1/create-qr-code/?size=${pixelSize}x${pixelSize}&margin=8&data=${encodeURIComponent(cleanValue)}`;
 }
 
 const QRCodeCanvas = ({ value, size = 80 }) => {
   const cleanValue = String(value || '').trim() || 'WCU';
-  const [src, setSrc] = useState('');
-
-  useEffect(() => {
-    let active = true;
-    generateQrDataUrlSafe(cleanValue, Math.max(200, size * 3)).then((url) => {
-      if (active) setSrc(url);
-    });
-    return () => {
-      active = false;
-    };
-  }, [cleanValue, size]);
-
-  if (!src) {
-    return (
-      <div
-        style={{ width: size, height: size }}
-        className="rounded-lg bg-slate-100 border border-slate-200 flex items-center justify-center text-[9px] text-slate-400 shrink-0"
-      >
-        QR...
-      </div>
-    );
-  }
+  const pixelSize = Math.max(200, size * 3);
+  const src = `https://api.qrserver.com/v1/create-qr-code/?size=${pixelSize}x${pixelSize}&margin=8&data=${encodeURIComponent(cleanValue)}`;
 
   return (
     <img
