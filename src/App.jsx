@@ -69,6 +69,15 @@ let firebaseInitError = '';
 try {
   if (typeof __firebase_config !== 'undefined' && __firebase_config) {
     initialFirebaseConfig = JSON.parse(__firebase_config);
+  } else if (import.meta.env?.VITE_FIREBASE_API_KEY) {
+    initialFirebaseConfig = {
+      apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
+      authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
+      projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID,
+      storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET,
+      messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID,
+      appId: import.meta.env.VITE_FIREBASE_APP_ID
+    };
   } else {
     const savedCfg = typeof localStorage !== 'undefined'
       ? (localStorage.getItem('wcu_firebase_config_override') || localStorage.getItem('wcu_firebase_config'))
